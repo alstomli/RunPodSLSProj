@@ -18,25 +18,25 @@ jobs:
     permissions:
       pull-requests: read
     outputs:
-      check: ${{ steps.filter.outputs.check }}
+      run_check: ${{ steps.filter.outputs.run_check }}
     steps:
-      - name: Find whether web/, database/ (whose migrations the web tests run against), the Worker's handler (whose limits a web test compares with the form's) or this workflow changed (if the file list can't be read, run the checks)
+      - name: Find whether anything the web tests read changed (if the file list can't be read, run the checks)
         id: filter
         env:
           GH_TOKEN: ${{ github.token }}
           FILES_URL: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
         run: |
           if ! files=$(gh api --paginate "$FILES_URL" --jq '.[].filename'); then
-            echo "check=true" >> "$GITHUB_OUTPUT"
+            echo "run_check=true" >> "$GITHUB_OUTPUT"
           elif grep -qE '^(web/|database/|worker/handler\.py$|\.github/workflows/web\.yml$)' <<< "$files"; then
-            echo "check=true" >> "$GITHUB_OUTPUT"
+            echo "run_check=true" >> "$GITHUB_OUTPUT"
           else
-            echo "check=false" >> "$GITHUB_OUTPUT"
+            echo "run_check=false" >> "$GITHUB_OUTPUT"
           fi
 
   check:
     needs: changes
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.check != 'false') }}
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.run_check != 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency:

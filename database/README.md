@@ -22,9 +22,9 @@ app, and `web/package.json` has a `supabase` script that points it here, so run 
 npm run supabase -- <command>
 ```
 
-That is `supabase --workdir ../database <command>`. A bare `npx supabase <command>` in `web/` no
-longer finds the project; in this folder it does, but only if a `supabase` CLI is installed
-somewhere npx can find it.
+That is `supabase --workdir ../database <command>`. A bare `npx supabase <command>` in `web/`
+doesn't find the project. Don't run `npx supabase` in this folder either: npx would fetch whatever
+version is latest instead of the one pinned in `web/`.
 
 ## The local stack
 

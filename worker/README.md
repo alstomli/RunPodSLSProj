@@ -68,5 +68,4 @@ The client reads two environment variables and stops with a message if either is
 
 It reads them from the process environment only and loads no file, so set them in your shell
 first. If you keep them in an untracked `.env`, keep it in this folder (`worker/.env`): git ignores
-it, and the allow-list keeps it out of the image. A `.env` left at the repo root from before the
-Worker moved here is not found by anything; move it by hand.
+it, and the allow-list keeps it out of the image. Nothing reads a `.env` at the repo root.

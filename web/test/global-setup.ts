@@ -15,7 +15,7 @@ export const TEST_RUNPOD = { apiKey: "test-runpod-key", endpointId: "test-endpoi
 
 export { LOCAL_SITE_LIMIT };
 
-export const START_THE_STACK = "npm run supabase -- start";
+export const START_STACK_COMMAND = "npm run supabase -- start";
 
 function supabase(...args: string[]) {
   return spawnSync(process.execPath, [supabaseCli, "--workdir", database, ...args], { cwd: web, encoding: "utf8" });

@@ -136,8 +136,8 @@ The GitHub Actions workflow `../.github/workflows/web.yml` has two main jobs:
   tests run against), nor the Worker's handler (`../worker/handler.py`,
   whose limits `test/worker-limits.test.ts` compares with the form's), nor the workflow skips it,
   and GitHub counts the skip as passed.
-- `publish`, on every push to `main` that changes `web/`: builds this image and publishes it to
-  Docker Hub as `<docker hub user>/runpodslsproj-web`, tagged `latest` and with the commit SHA.
+- `publish`, on every push to `main` that changes `web/` or the workflow: builds this image and
+  publishes it to Docker Hub as `<docker hub user>/runpodslsproj-web`, tagged `latest` and with the commit SHA.
   The user comes from the repository variable `DOCKERHUB_USERNAME` (see [Deploying](#deploying-steps-only-the-owner-can-do)).
 
 `publish` doesn't re-run the tests: `main` takes changes only through pull requests that passed
