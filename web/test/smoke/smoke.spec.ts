@@ -13,7 +13,7 @@ function smokeEnv(name: string): string {
   return value;
 }
 
-test("sign in, generate an Image, watch it finish and download it", async ({ page }) => {
+test("sign in, generate an Image, watch it finish, download it and delete it", async ({ page }) => {
   const appUrl = smokeEnv("SMOKE_APP_URL");
 
   await page.goto(appUrl);
@@ -57,4 +57,37 @@ test("sign in, generate an Image, watch it finish and download it", async ({ pag
   const bytes = fs.readFileSync(saved);
   expect(bytes.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)).toBe(true);
   expect(bytes.equals(makePng(1024, 1024, seed)), "the fake Endpoint's PNG for this seed").toBe(true);
+
+  const gallery = page.getByRole("region", { name: "Gallery" });
+  const item = gallery.getByRole("listitem").filter({ hasText: PROMPT });
+  await expect(item).toHaveCount(1);
+  const imageId = await item.getAttribute("data-image-id");
+
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await item.getByRole("button", { name: "Delete" }).click();
+  await expect(item, "dismissing the question keeps the Image").toHaveCount(1);
+
+  const asked: string[] = [];
+  page.once("dialog", (dialog) => {
+    asked.push(dialog.message());
+    void dialog.accept();
+  });
+  await item.getByRole("button", { name: "Delete" }).click();
+  await expect(item).toHaveCount(0);
+  expect(asked).toEqual(["Delete this Image?"]);
+  expect((await page.request.get(`${appUrl}/api/images/${imageId}/file`)).status()).toBe(404);
+});
+
+test("an unfinished Job in the Gallery has no Delete button", async ({ page }) => {
+  const appUrl = smokeEnv("SMOKE_APP_URL");
+  await page.goto(`${appUrl}/sign-in`);
+  await page.getByLabel("Email").fill(smokeEnv("SMOKE_USER_EMAIL"));
+  await page.getByLabel("Password").fill(smokeEnv("SMOKE_USER_PASSWORD"));
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByLabel("Prompt").fill("an unfinished harbour");
+  await page.getByRole("button", { name: "Generate" }).click();
+
+  const item = page.getByRole("region", { name: "Gallery" }).getByRole("listitem").filter({ hasText: "an unfinished harbour" });
+  await expect(item).toContainText(/Sent|In the queue|In progress/);
+  await expect(item.getByRole("button", { name: "Delete" })).toHaveCount(0);
 });

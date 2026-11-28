@@ -47,6 +47,7 @@ describe("a visitor who isn't signed in", () => {
       ["GET", "/api/images/00000000-0000-4000-8000-000000000000/file"],
       ["GET", "/api/images/00000000-0000-4000-8000-000000000000/file?download=1"],
       ["GET", "/api/images"],
+      ["DELETE", "/api/images/00000000-0000-4000-8000-000000000000"],
     ]) {
       const response = await browser.request(method, path);
       expect(response.status, `${method} ${path}`).toBe(401);

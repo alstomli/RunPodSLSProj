@@ -20,7 +20,7 @@ export async function callApi<T>(
     error,
     offlineError = OFFLINE,
   }: {
-    method?: "GET" | "POST";
+    method?: "GET" | "POST" | "DELETE";
     json?: unknown;
     error: string;
     offlineError?: string;

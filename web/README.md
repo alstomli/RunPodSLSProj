@@ -143,6 +143,12 @@ Unfinished Jobs are never deleted. The 7 days are a constant (`IMAGE_RETENTION_M
 the Gallery. The same runs also prune the records of accepted Jobs that have left the limits'
 24-hour window; a record still inside the window is never pruned.
 
+A User can also delete one of their own finished Images sooner, with its Delete button in the
+Gallery (`DELETE /api/images/<id>`, which acts as the signed-in User). Row-level security and a
+Storage policy let a User delete only their own finished rows and their own files; an unfinished
+Job has no Delete button (Cancel is for those). A deleted Image still counts against the User
+and Site limits for its 24 hours.
+
 ## Deploying (steps only the owner can do)
 
 > **Before deploying this version: download any Images you want to keep.** The first clean-up
