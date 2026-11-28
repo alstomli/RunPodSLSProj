@@ -38,6 +38,13 @@ export async function storeJobWithinLimits(
   return { allowed: false, limit: result.limit, retryAt: new Date(result.retry_at).toISOString() };
 }
 
+/** What a User is told when their Job is refused at `limit`. The form adds the time to try again. */
+export function refusalMessage(limit: LimitName, { userLimit }: JobLimits) {
+  return limit === "site"
+    ? "The site has reached its limit of Jobs for now."
+    : `You've reached the User limit of ${userLimit} Jobs in 24 hours.`;
+}
+
 /** Writes the limits the server started with, so the database never allows more (service key, at boot). */
 export async function publishJobLimits({ userLimit, siteLimit }: JobLimits) {
   const { error } = await serviceClient()

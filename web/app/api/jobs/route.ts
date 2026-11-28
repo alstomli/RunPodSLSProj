@@ -2,7 +2,7 @@ import { randomInt, randomUUID } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { config } from "@/lib/config";
 import { IMAGES_TABLE, toImageView, type ImageRow } from "@/lib/images";
-import { storeJobWithinLimits, type LimitCheck } from "@/lib/limits";
+import { refusalMessage, storeJobWithinLimits, type LimitCheck } from "@/lib/limits";
 import { runpodClient } from "@/lib/runpod";
 import { notSignedIn, requestSession } from "@/lib/session";
 import { MAX_SEED, validateSettings } from "@/lib/settings";
@@ -35,7 +35,7 @@ export async function POST(request: NextRequest) {
   if (!check.allowed) {
     return session.respond(
       NextResponse.json(
-        { error: `You've reached the User limit of ${userLimit} Jobs in 24 hours.`, limit: check.limit, retryAt: check.retryAt },
+        { error: refusalMessage(check.limit, { userLimit, siteLimit }), limit: check.limit, retryAt: check.retryAt },
         { status: 429 },
       ),
     );

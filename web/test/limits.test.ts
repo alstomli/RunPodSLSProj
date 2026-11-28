@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
-import { storeJobWithinLimits, type NewJob } from "@/lib/limits";
+import { refusalMessage, storeJobWithinLimits, type NewJob } from "@/lib/limits";
 import { Browser, createUser, putPastJobs, serviceSupabase, supabaseAs, type PastJob } from "./app";
 import { FakeRunpod } from "./fake-runpod";
 
@@ -133,6 +133,42 @@ describe("the limit check", () => {
     const result = await storeJobWithinLimits(await supabaseAs(user), newJob("past a limit of 3"), { userLimit: 3, siteLimit: 1_000_000 });
 
     expect(result).toEqual({ allowed: false, limit: "user", retryAt: new Date(jobs[0].createdAt.getTime() + DAY).toISOString() });
+  });
+});
+
+/** The Jobs from all Users counted against the Site limit right now, and the oldest one's creation time. */
+async function siteJobsInWindow() {
+  const { data, count, error } = await serviceSupabase()
+    .from("accepted_jobs")
+    .select("created_at", { count: "exact" })
+    .eq("refused", false)
+    .gt("created_at", new Date(Date.now() - DAY).toISOString())
+    .order("created_at")
+    .limit(1);
+  if (error) throw error;
+  return { count: count ?? 0, oldest: data[0] ? new Date(data[0].created_at) : null };
+}
+
+describe("the Site limit", () => {
+  it("refuses the next Job from any User once all Users together have reached it, saying when to try again", async () => {
+    const [first, second] = await Promise.all([createUser(), createUser()]);
+    await putPastJobs(first, recentJobs(1));
+    const { count, oldest } = await siteJobsInWindow();
+    const limits = { userLimit: USER_LIMIT, siteLimit: count + 1 };
+    const secondSession = await supabaseAs(second);
+
+    const allowed = await storeJobWithinLimits(await supabaseAs(first), newJob("the site's last one today"), limits);
+    const refused = await storeJobWithinLimits(secondSession, newJob("one too many for the site"), limits);
+
+    expect(allowed).toMatchObject({ allowed: true, job: { status: "pending", user_id: first.id } });
+    expect(refused).toEqual({ allowed: false, limit: "site", retryAt: new Date(oldest!.getTime() + DAY).toISOString() });
+    expect((await secondSession.from("images").select("id")).data, "no Image row is left behind").toEqual([]);
+  });
+
+  it("names the site in its message, apart from the User limit", () => {
+    const limits = { userLimit: 20, siteLimit: 200 };
+    expect(refusalMessage("site", limits)).toMatch(/site has reached its limit/i);
+    expect(refusalMessage("user", limits)).toMatch(/User limit of 20 Jobs/);
   });
 });
 
