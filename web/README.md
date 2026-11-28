@@ -15,7 +15,7 @@ Nothing is baked in at build time, and the browser never talks to Supabase or Ru
 |---|---|
 | `SUPABASE_URL` | The Supabase project's URL |
 | `SUPABASE_ANON_KEY` | The Supabase anon key |
-| `SUPABASE_SERVICE_ROLE_KEY` | The Supabase service key (only the Job follower uses it, and the server once at start to store the limits below) |
+| `SUPABASE_SERVICE_ROLE_KEY` | The Supabase service key (the Job follower uses it, the server once at start to store the limits below, and the Jobs route to record Runpod's refusal of a Job) |
 | `RUNPOD_API_KEY` | The Runpod API key |
 | `RUNPOD_ENDPOINT_ID` | The Endpoint to send Jobs to |
 | `RUNPOD_API_BASE` | Optional. Overrides `https://api.runpod.ai/v2/<endpoint id>` |
@@ -88,7 +88,8 @@ These differ from, or go beyond, spec #2. They were reviewed and kept; please do
   upload, but to the same path, so there is still one file per Image and one completed row.
 
 Beyond the spec: a Job's row is stored before it is submitted, and the User's own session records
-the Runpod Job id (row-level security allows exactly that, once). A Job that still has no Runpod
+the Runpod Job id (row-level security allows exactly that, once). Runpod's refusal is recorded with the
+service key, since a refused Job stops counting against the limits. A Job that still has no Runpod
 id after 2 minutes is marked failed ("never reached Runpod"). `GET /api/jobs/current` gives the
 page the newest unfinished Job after a reload. Next's image optimizer is off
 (`images.unoptimized`), so `/_next/image` can never serve a User's file.
@@ -139,14 +140,15 @@ storage stays within the Supabase free plan. The Job follower does it on its tim
 service key: for each Image it deletes the PNG in Storage first and then the row, so a crash
 leaves at most a row without a file, which the next run removes, never a file without a row.
 Unfinished Jobs are never deleted. The 7 days are a constant (`IMAGE_RETENTION_MS` in
-`lib/follower.ts`), not a setting. The main page says "Images are deleted after 7 days." above
+`lib/retention.ts`), not a setting. The main page says "Images are deleted after 7 days." above
 the Gallery. The same runs also prune the records of counted Jobs that have left the limits'
-24-hour window; a record still inside the window is never pruned.
+24-hour window, measured on the database's clock; a record still inside the window is never pruned.
 
 A User can also delete one of their own finished Images sooner, with its Delete button in the
 Gallery (`DELETE /api/images/<id>`, which acts as the signed-in User). Row-level security and a
 Storage policy let a User delete only their own finished rows and their own files; an unfinished
-Job has no Delete button (Cancel is for those). A deleted Image still counts against the User
+Job has no Delete button (Cancel is for those). If Storage removes nothing, the row stays and the
+request fails, so no file is left without a row. A deleted Image still counts against the User
 and Site limits for its 24 hours.
 
 ## Deploying (steps only the owner can do)
