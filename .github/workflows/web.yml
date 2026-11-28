@@ -20,7 +20,7 @@ jobs:
     outputs:
       check: ${{ steps.filter.outputs.check }}
     steps:
-      - name: Find whether web/, the Worker's handler (whose limits a web test compares with the form's) or this workflow changed (if the file list can't be read, run the checks)
+      - name: Find whether web/, database/ (whose migrations the web tests run against), the Worker's handler (whose limits a web test compares with the form's) or this workflow changed (if the file list can't be read, run the checks)
         id: filter
         env:
           GH_TOKEN: ${{ github.token }}
@@ -28,7 +28,7 @@ jobs:
         run: |
           if ! files=$(gh api --paginate "$FILES_URL" --jq '.[].filename'); then
             echo "check=true" >> "$GITHUB_OUTPUT"
-          elif grep -qE '^(web/|worker/handler\.py$|\.github/workflows/web\.yml$)' <<< "$files"; then
+          elif grep -qE '^(web/|database/|worker/handler\.py$|\.github/workflows/web\.yml$)' <<< "$files"; then
             echo "check=true" >> "$GITHUB_OUTPUT"
           else
             echo "check=false" >> "$GITHUB_OUTPUT"
