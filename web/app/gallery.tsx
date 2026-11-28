@@ -46,6 +46,7 @@ export function Gallery() {
   return (
     <section aria-labelledby="gallery-heading" style={{ display: "grid", gap: 12 }}>
       <h2 id="gallery-heading">Gallery</h2>
+      <p className="muted">Images are deleted after 7 days.</p>
       {error && (
         <p role="alert" className="error">
           {error}

@@ -78,8 +78,8 @@ These differ from, or go beyond, spec #2. They were reviewed and kept; please do
   holds for `/status` and `/cancel`. For `/run`, only 429 is retried, because a 5xx may have
   queued the Job already, and a retry could queue it twice.
 - **Test seams in the app.** `GET /api/me` exists for the container test (proves the server acts
-  as the User). `processPendingJobs({ userId, now })` lets tests step only their own Jobs and move
-  the clock. `JOB_FOLLOWER=off` turns the follower's timer off.
+  as the User). `processPendingJobs({ userId, now })` lets tests step (and clean up) only their own Jobs
+  and move the clock; a clean-up test must always pass `userId`, since the stack is shared. `JOB_FOLLOWER=off` turns the follower's timer off.
 - **Uploads come before the saved-once update.** The follower uploads the PNG (`upsert: true`)
   and then marks the row completed only if it is still unfinished. Two copies racing may both
   upload, but to the same path, so there is still one file per Image and one completed row.
@@ -129,7 +129,22 @@ The GitHub Actions workflow `../.github/workflows/web.yml` has two main jobs:
 `publish` doesn't re-run the tests: `main` takes changes only through pull requests that passed
 `check` and were up to date with `main` (a repository ruleset the owner sets up).
 
+## Images are deleted after 7 days
+
+Every finished Image (completed, failed or cancelled) is deleted 7 days after it was made, so
+storage stays within the Supabase free plan. The Job follower does it on its timer, with the
+service key: for each Image it deletes the PNG in Storage first and then the row, so a crash
+leaves at most a row without a file, which the next run removes, never a file without a row.
+Unfinished Jobs are never deleted. The 7 days are a constant (`IMAGE_RETENTION_MS` in
+`lib/follower.ts`), not a setting. The main page says "Images are deleted after 7 days." above
+the Gallery. The same runs also prune the records of accepted Jobs that have left the limits'
+24-hour window; a record still inside the window is never pruned.
+
 ## Deploying (steps only the owner can do)
+
+> **Before deploying this version: download any Images you want to keep.** The first clean-up
+> after deployment deletes every existing Image older than 7 days, the Owner's included, and
+> they can't be brought back.
 
 The app runs on a Runpod CPU pod that keeps no data; everything lives in Supabase. Never put a
 real email address, password or key in this repository.
