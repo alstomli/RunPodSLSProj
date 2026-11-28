@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { startDemoRunpod } from "../../scripts/demo-runpod.mjs";
+import { GRAFANA_CLOUD_VARIABLES } from "../../scripts/grafana-cloud-variables.mjs";
 import { ensureStack, freePort, LOCAL_SITE_LIMIT, stop, waitForServer } from "../global-setup";
 
 const web = path.resolve(__dirname, "..", "..");
@@ -28,6 +29,7 @@ export default async function globalSetup() {
     NEXT_TELEMETRY_DISABLED: "1",
   };
   delete env.JOB_FOLLOWER;
+  for (const name of GRAFANA_CLOUD_VARIABLES) delete env[name];
 
   fs.mkdirSync(path.join(web, distDir), { recursive: true });
   const logFile = path.join(web, distDir, "smoke-server.log");

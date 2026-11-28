@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { startDemoRunpod } from "./demo-runpod.mjs";
+import { GRAFANA_CLOUD_VARIABLES } from "./grafana-cloud-variables.mjs";
 import { LOCAL_SITE_LIMIT } from "./local-site-limit.mjs";
 
 const web = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -39,6 +40,7 @@ const env = {
   RUNPOD_API_BASE: fakeRunpod ? (await startDemoRunpod()).url : UNREACHABLE_RUNPOD,
   SITE_LIMIT: process.env.SITE_LIMIT ?? String(LOCAL_SITE_LIMIT),
 };
+for (const name of GRAFANA_CLOUD_VARIABLES) delete env[name];
 
 const command = prod
   ? [path.join(web, ".next/standalone/server.js")]
