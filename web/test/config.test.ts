@@ -9,6 +9,11 @@ const ENV = {
   RUNPOD_ENDPOINT_ID: "ep1",
 };
 
+const GRAFANA = {
+  OTEL_EXPORTER_OTLP_ENDPOINT: "https://otlp-gateway-prod-us-east-0.grafana.net/otlp",
+  OTEL_EXPORTER_OTLP_HEADERS: "Authorization=Basic%20dGVzdDp0b2tlbg==",
+};
+
 describe("configuration", () => {
   it("names each missing or blank variable", () => {
     for (const name of Object.keys(ENV)) {
@@ -30,6 +35,41 @@ describe("configuration", () => {
   it("limits each User to 20 Jobs and the site to 200 Jobs in 24 hours unless USER_LIMIT or SITE_LIMIT overrides it", () => {
     expect(loadConfig(ENV).jobLimits).toEqual({ userLimit: 20, siteLimit: 200 });
     expect(loadConfig({ ...ENV, USER_LIMIT: " 5 ", SITE_LIMIT: "1000" }).jobLimits).toEqual({ userLimit: 5, siteLimit: 1000 });
+  });
+
+  it("keeps metrics off when neither Grafana Cloud variable is set", () => {
+    expect(loadConfig(ENV).metrics).toBeNull();
+    expect(loadConfig({ ...ENV, OTEL_EXPORTER_OTLP_ENDPOINT: " ", OTEL_EXPORTER_OTLP_HEADERS: "" }).metrics).toBeNull();
+  });
+
+  it("pushes metrics once a minute when both Grafana Cloud variables are set, unless METRICS_PUSH_INTERVAL_MS overrides it", () => {
+    const on = { ...ENV, ...GRAFANA };
+    expect(loadConfig(on).metrics).toEqual({ pushIntervalMs: 60_000 });
+    expect(loadConfig({ ...on, METRICS_PUSH_INTERVAL_MS: " 250 " }).metrics).toEqual({ pushIntervalMs: 250 });
+  });
+
+  it("refuses to start with only one Grafana Cloud variable, naming the missing one", () => {
+    for (const [set, missing] of [
+      ["OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_HEADERS"],
+      ["OTEL_EXPORTER_OTLP_HEADERS", "OTEL_EXPORTER_OTLP_ENDPOINT"],
+    ] as const) {
+      expect(() => loadConfig({ ...ENV, [set]: GRAFANA[set] }), `only ${set}`).toThrow(
+        `Missing environment variable(s): ${missing}`,
+      );
+    }
+  });
+
+  it("refuses a Grafana Cloud endpoint that isn't an http or https URL", () => {
+    for (const bad of ["otlp-gateway.grafana.net/otlp", "ftp://example.test/otlp", "not a url"]) {
+      expect(() => loadConfig({ ...ENV, ...GRAFANA, OTEL_EXPORTER_OTLP_ENDPOINT: bad }), bad).toThrow("OTEL_EXPORTER_OTLP_ENDPOINT");
+    }
+  });
+
+  it("refuses a push interval that isn't a positive whole number, with metrics on or off", () => {
+    for (const bad of ["0", "-3", "2.5", "a minute", "1e3"]) {
+      expect(() => loadConfig({ ...ENV, METRICS_PUSH_INTERVAL_MS: bad }), `off, ${bad}`).toThrow("METRICS_PUSH_INTERVAL_MS");
+      expect(() => loadConfig({ ...ENV, ...GRAFANA, METRICS_PUSH_INTERVAL_MS: bad }), `on, ${bad}`).toThrow("METRICS_PUSH_INTERVAL_MS");
+    }
   });
 
   it("refuses a limit that isn't a positive whole number", () => {
