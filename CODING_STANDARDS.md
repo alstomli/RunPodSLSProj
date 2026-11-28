@@ -10,7 +10,7 @@ Code carries no comments. Each thing a comment would say has a home that can't g
 | --- | --- |
 | **why** a choice was made, when it is hard to reverse, surprising, and the result of a real trade-off | an ADR in `docs/adr/`, shaped like the ones there: a title that states the decision, a short paragraph, optional Consequences |
 | **what** a value or step means | a name: a constant (`UNREACHABLE_RUNPOD`, `PNG_BIT_DEPTH`), a function (`failAtBootIfMisconfigured`), a variable (`advancedHasErrors`) |
-| that two places **must agree** | a test that fails when they drift (`web/test/worker-limits.test.ts`) |
+| that two places **must agree** | a test that fails when they drift (`web/test/worker-limits.test.ts` holds the form's limits to those in `worker/handler.py`) |
 | why a test **asserts** something | the assertion's message argument |
 | why a workflow **step** exists | the step's `name:` |
 | **how to use** a script or option | the README next to it |

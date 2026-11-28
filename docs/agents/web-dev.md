@@ -15,7 +15,7 @@ One stack (project_id `runpodslsproj`, ports 5432x) serves every worktree and ag
 
 ## Runpod and secrets
 
-Tests and `npm run dev:local` always use a fake or dead Runpod address; keep it that way and leave the real Endpoint alone. Leave the repo-root `.env` unread and unprinted.
+Tests and `npm run dev:local` always use a fake or dead Runpod address; keep it that way and leave the real Endpoint alone. Leave the Owner's untracked `.env` (at the repo root, or in `worker/` once the Owner moves it) unread and unprinted.
 
 ## Browser checks
 
@@ -38,6 +38,8 @@ Tests and `npm run dev:local` always use a fake or dead Runpod address; keep it 
 
 Server logs: `web/.next-test/test-server.log` (Vitest), `web/.next-smoke/` (Playwright), `web/.next-test/container-build.log` (container test build).
 
-## Python worker (repo root)
+## Python Worker (`worker/`)
 
-`test_generate.py` runs anywhere. `test_handler.py` needs `torch`, Pillow and `runpod` installed, so import errors there on a dev machine are expected, not failures.
+The Worker and its command-line client live in `worker/` and `worker/client/`; commands are in `worker/README.md`. Run the tests from `worker/`. `client/test_generate.py` runs anywhere. `test_handler.py` needs `torch`, Pillow and `runpod` installed, so import errors there on a dev machine are expected, not failures.
+
+`web/test/worker-limits.test.ts` reads `worker/handler.py`, so a pull request that changes only the handler still runs `check`.

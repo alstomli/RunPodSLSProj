@@ -5,8 +5,9 @@ node_modules/
 .next/
 __pycache__/
 *.pyc
-# The CLI client's output folder (generate.py), at the repo root only.
-/images/
+# The CLI client's output folder: images/ under the directory generate.py is run from (worker/README.md).
+/worker/images/
+/worker/client/images/
 .pytest_cache/
 supabase/.temp/
 .claude/worktrees/
