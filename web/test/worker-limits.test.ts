@@ -3,7 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { LIMITS, MAX_SEED, SIZE_STEP } from "@/lib/settings";
 
-const handler = fs.readFileSync(path.resolve(__dirname, "..", "..", "handler.py"), "utf8");
+const handler = fs.readFileSync(path.resolve(__dirname, "..", "..", "worker", "handler.py"), "utf8");
 
 function pythonConstants(): Record<string, number> {
   const values: Record<string, number> = {};
