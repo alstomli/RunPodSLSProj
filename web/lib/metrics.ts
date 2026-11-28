@@ -3,8 +3,10 @@ import { randomUUID } from "node:crypto";
 import type { Counter, Meter } from "@opentelemetry/api";
 import { OTLPMetricExporter } from "@opentelemetry/exporter-metrics-otlp-http";
 import { resourceFromAttributes } from "@opentelemetry/resources";
-import { MeterProvider, PeriodicExportingMetricReader } from "@opentelemetry/sdk-metrics";
+import { ExportResultCode } from "@opentelemetry/core";
+import { MeterProvider, PeriodicExportingMetricReader, type PushMetricExporter } from "@opentelemetry/sdk-metrics";
 import { config, type MetricsConfig } from "./config";
+import { errorMessage } from "./utils/unknown";
 
 export const SERVICE_NAME = "runpodslsproj-web";
 
@@ -37,16 +39,67 @@ export const METRICS = {
 } as const satisfies Record<string, MetricDefinition>;
 
 export function recordJobFinished(userId: string, outcome: JobOutcome) {
-  running()?.instruments.jobsFinished.add(1, { [USER_ID_LABEL]: userId, outcome });
+  record(({ jobsFinished }) => jobsFinished.add(1, { [USER_ID_LABEL]: userId, outcome }));
 }
 
 export function startMetrics() {
   running();
 }
 
+export const LAST_PUSH_TIME_LIMIT_MS = 5000;
+
+export async function stopMetrics(timeLimitMs = LAST_PUSH_TIME_LIMIT_MS) {
+  const state = globalThis.runpodslsprojMetrics;
+  if (!state || state === "off" || state.stopping) return;
+  state.stopping = true;
+  let timer: NodeJS.Timeout | undefined;
+  const timeLimit = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, timeLimitMs);
+  });
+  try {
+    await Promise.race([state.provider.shutdown(), timeLimit]);
+  } catch (error) {
+    logOccasionally(state, `the last push failed: ${errorMessage(error)}`);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 type Instruments = { jobsFinished: Counter };
 
-type Running = { provider: MeterProvider; instruments: Instruments };
+type Running = { provider: MeterProvider; instruments: Instruments; stopping: boolean; lastLoggedAt: number | undefined };
+
+const LOG_AT_MOST_EVERY_MS = 10 * 60_000;
+
+function logOccasionally(state: Running, message: string) {
+  const now = Date.now();
+  if (state.lastLoggedAt !== undefined && now - state.lastLoggedAt < LOG_AT_MOST_EVERY_MS) return;
+  state.lastLoggedAt = now;
+  console.error(`Metrics: ${message}`);
+}
+
+function record(measurement: (instruments: Instruments) => void) {
+  try {
+    const state = running();
+    if (state) measurement(state.instruments);
+  } catch (error) {
+    console.error(`Metrics: couldn't record: ${errorMessage(error)}`);
+  }
+}
+
+function reportingFailedPushes(exporter: OTLPMetricExporter, failed: (reason: string) => void): PushMetricExporter {
+  return {
+    export: (metrics, done) =>
+      exporter.export(metrics, (result) => {
+        if (result.code !== ExportResultCode.SUCCESS) failed(result.error ? errorMessage(result.error) : "no reason given");
+        done(result);
+      }),
+    forceFlush: () => exporter.forceFlush(),
+    shutdown: () => exporter.shutdown(),
+    selectAggregation: (instrumentType) => exporter.selectAggregation(instrumentType),
+    selectAggregationTemporality: (instrumentType) => exporter.selectAggregationTemporality(instrumentType),
+  };
+}
 
 declare global {
   var runpodslsprojMetrics: Running | "off" | undefined;
@@ -59,10 +112,10 @@ function running(): Running | null {
 
 function start(settings: MetricsConfig | null): Running | "off" {
   if (!settings) return "off";
-  const reader = new PeriodicExportingMetricReader({
-    exporter: new OTLPMetricExporter(),
-    exportIntervalMillis: settings.pushIntervalMs,
-  });
+  const exporter = reportingFailedPushes(new OTLPMetricExporter(), (reason) =>
+    logOccasionally(state, `a push to Grafana Cloud failed (${reason}); a later failure is logged at most every 10 minutes`),
+  );
+  const reader = new PeriodicExportingMetricReader({ exporter, exportIntervalMillis: settings.pushIntervalMs });
   const provider = new MeterProvider({
     resource: resourceFromAttributes({ "service.name": SERVICE_NAME, "service.instance.id": randomUUID() }),
     readers: [reader],
@@ -70,7 +123,13 @@ function start(settings: MetricsConfig | null): Running | "off" {
       .filter((metric) => metric.namesUser)
       .map((metric) => ({ instrumentName: metric.name, aggregationCardinalityLimit: GRAFANA_FREE_PLAN_ACTIVE_SERIES })),
   });
-  return { provider, instruments: instruments(provider.getMeter(SERVICE_NAME)) };
+  const state: Running = {
+    provider,
+    instruments: instruments(provider.getMeter(SERVICE_NAME)),
+    stopping: false,
+    lastLoggedAt: undefined,
+  };
+  return state;
 }
 
 function instruments(meter: Meter): Instruments {
