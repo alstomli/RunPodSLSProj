@@ -21,8 +21,8 @@ export async function DELETE(request: NextRequest, ctx: RouteContext<"/api/image
 
   if (row.file_path) {
     const removed = await session.supabase.storage.from(IMAGES_BUCKET).remove([row.file_path]);
-    if (removed.error) {
-      console.error(`Couldn't delete the file of Image ${id}: ${removed.error.message}`);
+    if (removed.error || !removed.data?.length) {
+      console.error(`Couldn't delete the file of Image ${id}: ${removed.error?.message ?? "nothing was removed"}`);
       return failed();
     }
   }
