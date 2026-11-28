@@ -1,5 +1,5 @@
 import http from "node:http";
-import { field } from "@/lib/utils/unknown";
+import { field } from "../lib/utils/unknown";
 
 export const TEST_GRAFANA = { authorization: "Basic dGVzdC1pbnN0YW5jZTp0ZXN0LXRva2Vu", pushPath: "/otlp/v1/metrics" };
 
@@ -31,7 +31,9 @@ type Point = {
 
 type StartOptions = { port?: number; host?: string; authorization?: string };
 
-const KINDS = ["sum", "gauge", "histogram"] as const;
+const NANOSECONDS_PER_MILLISECOND = BigInt(1_000_000);
+
+const KINDS =["sum", "gauge", "histogram"] as const;
 
 function list(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
@@ -154,7 +156,7 @@ export class FakeGrafana {
   reportedAt(metric: string, labels: Labels = {}): number | undefined {
     const times = [...this.latest.values()]
       .filter((point) => point.metric === metric && matches(point.labels, labels))
-      .map((point) => Number(point.time / 1_000_000n));
+      .map((point) => Number(point.time / NANOSECONDS_PER_MILLISECOND));
     return times.length ? Math.min(...times) : undefined;
   }
 
