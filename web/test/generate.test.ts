@@ -232,7 +232,7 @@ describe("a User's own Supabase session", () => {
     const other = await signedIn();
     const own = await supabaseAs(user);
     const theirs = await supabaseAs(other.user);
-    const stored = await storeJobWithinLimits(theirs, { ...row, id: randomUUID() }, { userLimit: 20, siteLimit: 200 });
+    const stored = await storeJobWithinLimits(theirs, { ...row, id: randomUUID() }, { userLimit: 20, siteLimit: 1_000_000 });
     if (!stored.allowed) throw new Error("the other User's new Job was refused");
 
     const update = await own.from("images").update({ runpod_job_id: "job-hijack" }).eq("id", stored.job.id).select();

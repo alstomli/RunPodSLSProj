@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { startDemoRunpod } from "../../scripts/demo-runpod.mjs";
-import { ensureStack, freePort, stop, waitForServer } from "../global-setup";
+import { ensureStack, freePort, LOCAL_SITE_LIMIT, stop, waitForServer } from "../global-setup";
 
 const web = path.resolve(__dirname, "..", "..");
 const nextCli = path.join(web, "node_modules", "next", "dist", "bin", "next");
@@ -23,6 +23,7 @@ export default async function globalSetup() {
     RUNPOD_API_KEY: "smoke-test-key",
     RUNPOD_ENDPOINT_ID: "smoke-test-endpoint",
     RUNPOD_API_BASE: runpod.url,
+    SITE_LIMIT: String(LOCAL_SITE_LIMIT),
     NEXT_DIST_DIR: distDir,
     NEXT_TELEMETRY_DISABLED: "1",
   };

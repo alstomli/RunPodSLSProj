@@ -34,6 +34,9 @@ const env = {
   RUNPOD_API_KEY: "local-dev",
   RUNPOD_ENDPOINT_ID: "local-dev",
   RUNPOD_API_BASE: fakeRunpod ? (await startDemoRunpod()).url : UNREACHABLE_RUNPOD,
+  // Test runs on the shared stack fill a Site limit of 200 within the day. Keep in step with
+  // LOCAL_SITE_LIMIT in test/global-setup.ts: the last server to start sets the stored limit.
+  SITE_LIMIT: process.env.SITE_LIMIT ?? "1000000",
 };
 
 const command = prod

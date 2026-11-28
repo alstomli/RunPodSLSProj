@@ -26,6 +26,9 @@ A limit that isn't a positive whole number stops the server from starting. A Job
 stored, whether it is later cancelled, fails or completes, and even after its Image is deleted; it stops counting
 only if Runpod refuses it. A Job past a limit gets HTTP 429 with `{ error, limit, retryAt }` and never reaches Runpod.
 The server stores the limits in the database when it starts, and the database never allows more than those.
+`limit` is `"user"` or `"site"`; at the Site limit the message says the site has reached its limit for now.
+Against the local stack, the tests and `npm run dev:local` start with a Site limit of 1,000,000, because test
+runs leave hundreds of Jobs counted for 24 hours on the shared stack.
 
 On the pod, `RUNPOD_API_KEY` comes from a Runpod Secret (see [Deploying](#deploying-steps-only-the-owner-can-do)).
 The container listens on port 3000 (`PORT` and `HOSTNAME` are set in the image; leave them alone).
