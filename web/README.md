@@ -2,7 +2,8 @@
 
 The web frontend for the FLUX.1-dev Endpoint: sign in, make Images, keep a Gallery
 (spec: GitHub issue #2). Next.js (App Router) running as a long-running Node server.
-Users, Image records and PNG files live in Supabase (see `../docs/adr/0001-*.md`).
+Users, Image records and PNG files live in Supabase (see `../docs/adr/0001-*.md`); the Supabase
+project's configuration and migrations are in [`../database/`](../database/README.md).
 
 Needs Node 20 or newer and Docker (for the local Supabase stack).
 
@@ -37,13 +38,17 @@ The container listens on port 3000 (`PORT` and `HOSTNAME` are set in the image; 
 
 ```sh
 npm install
-npx supabase start      # local Supabase in Docker, built from supabase/migrations
+npm run supabase -- start  # local Supabase in Docker, built from ../database/supabase/migrations
 npm run dev:local       # app on http://127.0.0.1:3000 against the local stack; Runpod is never called
 npm test                # Vitest: real HTTP routes, local Supabase, fake Runpod
 npm run check           # typecheck, lint and npm test: what CI runs on every pull request
 npm run test:container  # builds the Docker image and tests a container against the local stack
 npm run test:smoke      # Playwright: one browser test from sign-in to download (see below)
 ```
+
+`npm run supabase -- <command>` runs the Supabase CLI installed here against the project in
+`../database/` (a bare `npx supabase <command>` in this folder doesn't find it). Applying a new
+migration and the other database commands are in [`../database/README.md`](../database/README.md).
 
 `npm run dev:local` takes these options after `--`:
 
@@ -56,7 +61,7 @@ npm run test:smoke      # Playwright: one browser test from sign-in to download 
 
 Anyone can create an account at `/sign-up` with an email and a password (at least 6 characters)
 and is signed straight in, with no email confirmation. The local stack has sign-up switched on
-(`enable_signup` in `supabase/config.jsonc`). Users can also be created in Supabase (locally:
+(`enable_signup` in `../database/supabase/config.jsonc`). Users can also be created in Supabase (locally:
 Studio at http://127.0.0.1:54323, or the admin API).
 
 ### Browser smoke test
@@ -100,9 +105,11 @@ page the newest unfinished Job after a reload. Next's image optimizer is off
 - `proxy.ts` turns away visitors who aren't signed in (401 for `/api/*`, redirect to `/sign-in` for pages)
 - `lib/session.ts` the visitor's Supabase session; the server acts as that User
 - `lib/config.ts` configuration from the environment
-- `supabase/` local stack config and migrations (the same migrations go to the hosted project)
 - `test/` Vitest tests, the fake Runpod and test helpers; `test/container/` tests the Docker image; `test/smoke/` is the Playwright browser smoke test
 - `Dockerfile`, `.dockerignore` the container image (published by `../.github/workflows/web.yml`)
+
+The Supabase project (local stack config and migrations) is not in this folder: it is in
+`../database/`, and the `supabase` script in `package.json` points the CLI there.
 
 ## Container image
 
@@ -125,7 +132,8 @@ is the container itself. Starting the server also starts the Job follower; there
 The GitHub Actions workflow `../.github/workflows/web.yml` has two main jobs:
 
 - `check`, on every pull request: `npm run check` against a local Supabase stack started in the job.
-  A pull request that changes nothing under `web/`, nor the Worker's handler (`../worker/handler.py`,
+  A pull request that changes nothing under `web/`, nor under `../database/` (whose migrations the
+  tests run against), nor the Worker's handler (`../worker/handler.py`,
   whose limits `test/worker-limits.test.ts` compares with the form's), nor the workflow skips it,
   and GitHub counts the skip as passed.
 - `publish`, on every push to `main` that changes `web/`: builds this image and publishes it to
@@ -169,16 +177,10 @@ real email address, password or key in this repository.
    Under *Authentication → Sign In / Providers*, keep *Allow new users to sign up* switched on,
    and under *Email* switch off *Confirm email*, so a new User is signed straight in. Keep the
    minimum password length at 6.
-2. **Apply the migrations** (schema, row-level security, Storage bucket and policies) from this
-   folder (`web/`, where `supabase/migrations/` is):
-   ```sh
-   npx supabase login
-   npx supabase db push --remote=<your-project-ref> --dry-run
-   npx supabase db push --remote=<your-project-ref>
-   ```
-   Without `--remote`, the Supabase CLI (3.x) pushes to the local stack instead. The dry run lists
-   the migrations it would apply; the push asks for the database password you chose in step 1.
-   Run the push again whenever new files appear in `supabase/migrations/`.
+2. **Apply the migrations** (schema, row-level security, Storage bucket and policies): follow
+   [Pushing migrations to the hosted project](../database/README.md#pushing-migrations-to-the-hosted-project-owner)
+   in the database folder's README, and again whenever new files appear in
+   `../database/supabase/migrations/`.
 3. **Create your own User**: sign up at `/sign-up` once the app is running (step 6), or in the
    Supabase dashboard: *Authentication → Users → Add user → Create new user*, with your email and
    a password, and *Auto Confirm User* ticked.

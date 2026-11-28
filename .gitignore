@@ -9,5 +9,5 @@ __pycache__/
 /worker/images/
 /worker/client/images/
 .pytest_cache/
-supabase/.temp/
+/database/supabase/.temp/
 .claude/worktrees/
