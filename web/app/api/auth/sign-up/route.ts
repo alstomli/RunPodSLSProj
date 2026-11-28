@@ -12,7 +12,7 @@ export async function POST(request: NextRequest) {
   const session = await requestSession(request);
   const { data, error } = await session.supabase.auth.signUp({ email, password });
 
-  if (error?.code === "email_address_invalid" || error?.code === "validation_failed") {
+  if (error?.code === "email_address_invalid" || (error?.code === "validation_failed" && /email/i.test(error.message))) {
     return refused(400, "email", INVALID_EMAIL);
   }
   if (error?.code === "user_already_exists" || error?.code === "email_exists") {
@@ -23,7 +23,7 @@ export async function POST(request: NextRequest) {
   }
   if (error || !data.session || !data.user) {
     if (error) console.error(`Sign-up failed: ${error.code ?? error.status} ${error.message}`);
-    const status = error?.status === 429 ? 429 : 502;
+    const status = error?.status === 429 || error?.status === 400 ? error.status : 502;
     return NextResponse.json({ error: "Sign-up failed. Try again." }, { status });
   }
   return session.respond(NextResponse.json({ user: { id: data.user.id, email: data.user.email } }));
