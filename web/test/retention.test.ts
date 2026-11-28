@@ -1,10 +1,8 @@
 import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
 import { processPendingJobs } from "@/lib/follower";
+import { IMAGES_BUCKET, IMAGES_TABLE } from "@/lib/images";
 import { Browser, createUser, putPastJobs, serviceSupabase, type TestUser } from "./app";
 import { FakeRunpod, status } from "./fake-runpod";
-
-// Every follower call here passes `userId`: the stack is shared, and moving `now` forward without it
-// would delete other worktrees' Images.
 
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
@@ -27,7 +25,6 @@ async function signedIn() {
   return { user, browser };
 }
 
-/** Makes a finished Image with a file, over HTTP and the follower, the way a User does. */
 async function finishedImage(user: TestUser, browser: Browser): Promise<string> {
   runpod.script({});
   const response = await browser.post("/api/jobs", { prompt: "an Image to keep for a week" });
@@ -46,10 +43,10 @@ async function galleryIds(browser: Browser): Promise<string[]> {
 
 async function moveCreatedAt(id: string, by: number) {
   const service = serviceSupabase();
-  const { data, error } = await service.from("images").select("created_at").eq("id", id).single();
+  const { data, error } = await service.from(IMAGES_TABLE).select("created_at").eq("id", id).single();
   if (error) throw error;
   const moved = new Date(Date.parse(data.created_at) + by).toISOString();
-  const update = await service.from("images").update({ created_at: moved }).eq("id", id);
+  const update = await service.from(IMAGES_TABLE).update({ created_at: moved }).eq("id", id);
   if (update.error) throw update.error;
 }
 
@@ -95,7 +92,7 @@ describe("the 7-day clean-up", () => {
   it("removes a row whose file has already gone", async () => {
     const { user, browser } = await signedIn();
     const id = await finishedImage(user, browser);
-    const removed = await serviceSupabase().storage.from("images").remove([`${user.id}/${id}.png`]);
+    const removed = await serviceSupabase().storage.from(IMAGES_BUCKET).remove([`${user.id}/${id}.png`]);
     if (removed.error) throw removed.error;
 
     await processPendingJobs({ userId: user.id, now: Date.now() + 8 * DAY });

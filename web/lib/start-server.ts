@@ -6,9 +6,9 @@ import { errorMessage } from "./utils/unknown";
 
 export async function startServer() {
   failAtBootIfMisconfigured();
-  const { userLimit, siteLimit, jobFollowerTimer } = config();
+  const { jobLimits, jobFollowerTimer } = config();
   try {
-    await publishJobLimits({ userLimit, siteLimit });
+    await publishJobLimits(jobLimits);
   } catch (error) {
     console.error(`Can't start: ${errorMessage(error)}`);
     process.exit(1);

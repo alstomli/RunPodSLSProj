@@ -28,8 +28,8 @@ describe("configuration", () => {
   });
 
   it("limits each User to 20 Jobs and the site to 200 Jobs in 24 hours unless USER_LIMIT or SITE_LIMIT overrides it", () => {
-    expect(loadConfig(ENV)).toMatchObject({ userLimit: 20, siteLimit: 200 });
-    expect(loadConfig({ ...ENV, USER_LIMIT: " 5 ", SITE_LIMIT: "1000" })).toMatchObject({ userLimit: 5, siteLimit: 1000 });
+    expect(loadConfig(ENV).jobLimits).toEqual({ userLimit: 20, siteLimit: 200 });
+    expect(loadConfig({ ...ENV, USER_LIMIT: " 5 ", SITE_LIMIT: "1000" }).jobLimits).toEqual({ userLimit: 5, siteLimit: 1000 });
   });
 
   it("refuses a limit that isn't a positive whole number", () => {

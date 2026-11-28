@@ -3,11 +3,6 @@ import { isFinished } from "@/lib/image-view";
 import { findOwnImage, IMAGES_BUCKET, IMAGES_TABLE } from "@/lib/images";
 import { notSignedIn, requestSession } from "@/lib/session";
 
-/**
- * Deletes one of the signed-in User's finished Images: its file first, then its row, so a failure part-way
- * leaves at most a row whose file has gone (the 7-day clean-up removes it), never an orphaned file.
- * Unfinished Jobs answer 404, like other Users' Images: Cancel is for those.
- */
 export async function DELETE(request: NextRequest, ctx: RouteContext<"/api/images/[id]">) {
   const session = await requestSession(request);
   if (!session.user) return session.respond(notSignedIn());

@@ -148,8 +148,8 @@ describe("a User's own Supabase session", () => {
     const b = await signedIn();
     const asB = await supabaseAs(b.user);
 
-    const row = await asB.from("images").delete().eq("id", image.id).select();
-    const file = await asB.storage.from("images").remove([`${a.user.id}/${image.id}.png`]);
+    const row = await asB.from(IMAGES_TABLE).delete().eq("id", image.id).select();
+    const file = await asB.storage.from(IMAGES_BUCKET).remove([`${a.user.id}/${image.id}.png`]);
 
     expect(row.data ?? []).toEqual([]);
     expect(file.data ?? []).toEqual([]);
@@ -164,7 +164,7 @@ describe("a User's own Supabase session", () => {
     await processPendingJobs({ userId: user.id });
     const own = await supabaseAs(user);
 
-    const row = await own.from("images").delete().eq("id", job.id).select();
+    const row = await own.from(IMAGES_TABLE).delete().eq("id", job.id).select();
 
     expect(row.data ?? []).toEqual([]);
     expect(await galleryIds(browser)).toEqual([job.id]);
@@ -175,8 +175,8 @@ describe("a User's own Supabase session", () => {
     const image = await makeImage(user, browser, "mine to delete");
     const own = await supabaseAs(user);
 
-    const file = await own.storage.from("images").remove([`${user.id}/${image.id}.png`]);
-    const row = await own.from("images").delete().eq("id", image.id).select("id");
+    const file = await own.storage.from(IMAGES_BUCKET).remove([`${user.id}/${image.id}.png`]);
+    const row = await own.from(IMAGES_TABLE).delete().eq("id", image.id).select("id");
 
     expect(file.data?.map((f) => f.name)).toEqual([`${user.id}/${image.id}.png`]);
     expect(row.data).toEqual([{ id: image.id }]);

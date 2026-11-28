@@ -2,8 +2,10 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { processPendingJobs } from "@/lib/follower";
 import { storeJobWithinLimits } from "@/lib/limits";
+import { IMAGES_TABLE } from "@/lib/images";
 import { Browser, createUser, supabaseAs } from "./app";
 import { FakeRunpod, status } from "./fake-runpod";
+import { LOCAL_SITE_LIMIT } from "./global-setup";
 
 const PNG = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.from("fake image data ÿ\u0000\u0001")]);
 
@@ -215,12 +217,12 @@ describe("a User's own Supabase session", () => {
     const own = await supabaseAs(user);
 
     for (const changes of [{ runpod_job_id: "job-of-someone-else" }, { status: "completed" }, { status: "failed", error: "x" }]) {
-      const update = await own.from("images").update(changes).eq("id", created.id).select();
+      const update = await own.from(IMAGES_TABLE).update(changes).eq("id", created.id).select();
       expect(update.data ?? [], JSON.stringify(changes)).toEqual([]);
     }
-    expect((await own.from("images").update({ file_path: "x.png" }).eq("id", created.id).select()).error).toBeTruthy();
+    expect((await own.from(IMAGES_TABLE).update({ file_path: "x.png" }).eq("id", created.id).select()).error).toBeTruthy();
     for (const extra of [{}, { runpod_job_id: "job-made-up" }, { status: "completed", file_path: "x.png" }, { status: "failed", error: "x" }]) {
-      const insert = await own.from("images").insert({ ...row, status: "pending", user_id: user.id, ...extra });
+      const insert = await own.from(IMAGES_TABLE).insert({ ...row, status: "pending", user_id: user.id, ...extra });
       expect(insert.error, JSON.stringify(extra)).toBeTruthy();
     }
 
@@ -232,10 +234,10 @@ describe("a User's own Supabase session", () => {
     const other = await signedIn();
     const own = await supabaseAs(user);
     const theirs = await supabaseAs(other.user);
-    const stored = await storeJobWithinLimits(theirs, { ...row, id: randomUUID() }, { userLimit: 20, siteLimit: 1_000_000 });
+    const stored = await storeJobWithinLimits(theirs, { ...row, id: randomUUID() }, { userLimit: 20, siteLimit: LOCAL_SITE_LIMIT });
     if (!stored.allowed) throw new Error("the other User's new Job was refused");
 
-    const update = await own.from("images").update({ runpod_job_id: "job-hijack" }).eq("id", stored.job.id).select();
+    const update = await own.from(IMAGES_TABLE).update({ runpod_job_id: "job-hijack" }).eq("id", stored.job.id).select();
 
     expect(update.data ?? []).toEqual([]);
     const job = await (await other.browser.get(`/api/jobs/${stored.job.id}`)).json();

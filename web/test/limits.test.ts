@@ -9,6 +9,7 @@ import { LOCAL_SITE_LIMIT } from "./global-setup";
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
 const USER_LIMIT = 20;
+const RAISED_LIMIT = 2 * LOCAL_SITE_LIMIT;
 
 let runpod: FakeRunpod;
 
@@ -27,7 +28,6 @@ async function signedIn() {
   return { user, browser };
 }
 
-/** `count` Jobs spread over the last 23 hours, oldest first. */
 function recentJobs(count: number, now = Date.now()): PastJob[] {
   return Array.from({ length: count }, (_, i) => ({ createdAt: new Date(now - 23 * HOUR + i * 60_000) }));
 }
@@ -90,7 +90,7 @@ describe("the User limit", () => {
   it("still counts a Job whose Image was deleted", async () => {
     const { user, browser } = await signedIn();
     const ids = await putPastJobs(user, recentJobs(USER_LIMIT));
-    const deleted = await serviceSupabase().from("images").delete().in("id", ids.slice(0, 3));
+    const deleted = await serviceSupabase().from(IMAGES_TABLE).delete().in("id", ids.slice(0, 3));
     expect(deleted.error).toBeNull();
     expect(await galleryIds(browser)).toHaveLength(USER_LIMIT - 3);
     runpod.script({});
@@ -118,7 +118,7 @@ describe("the limit check", () => {
     const sessions = await Promise.all(Array.from({ length: 6 }, () => supabaseAs(user)));
 
     const results = await Promise.all(
-      sessions.map((supabase, i) => storeJobWithinLimits(supabase, newJob(`at once ${i}`), { userLimit: USER_LIMIT, siteLimit: 1_000_000 })),
+      sessions.map((supabase, i) => storeJobWithinLimits(supabase, newJob(`at once ${i}`), { userLimit: USER_LIMIT, siteLimit: LOCAL_SITE_LIMIT })),
     );
 
     const allowed = results.filter((result) => result.allowed);
@@ -132,13 +132,12 @@ describe("the limit check", () => {
     const jobs = recentJobs(3);
     await putPastJobs(user, jobs);
 
-    const result = await storeJobWithinLimits(await supabaseAs(user), newJob("past a limit of 3"), { userLimit: 3, siteLimit: 1_000_000 });
+    const result = await storeJobWithinLimits(await supabaseAs(user), newJob("past a limit of 3"), { userLimit: 3, siteLimit: LOCAL_SITE_LIMIT });
 
     expect(result).toEqual({ allowed: false, limit: "user", retryAt: new Date(jobs[0].createdAt.getTime() + DAY).toISOString() });
   });
 });
 
-/** The Jobs from all Users counted against the Site limit right now, and the oldest one's creation time. */
 async function siteJobsInWindow() {
   const { data, count, error } = await serviceSupabase()
     .from(COUNTED_JOBS_TABLE)
@@ -164,7 +163,7 @@ describe("the Site limit", () => {
 
     expect(allowed).toMatchObject({ allowed: true, job: { status: "pending", user_id: first.id } });
     expect(refused).toEqual({ allowed: false, limit: "site", retryAt: new Date(oldest!.getTime() + DAY).toISOString() });
-    expect((await secondSession.from("images").select("id")).data, "no Image row is left behind").toEqual([]);
+    expect((await secondSession.from(IMAGES_TABLE).select("id")).data, "no Image row is left behind").toEqual([]);
   });
 
   it("names the site in its message, apart from the User limit", () => {
@@ -180,10 +179,10 @@ describe("a User's own Supabase session", () => {
     const own = await supabaseAs(user);
     const row = { user_id: user.id, status: "pending", prompt: "by hand", width: 1024, height: 1024, steps: 28, guidance: 3.5, seed: 1 };
 
-    const insert = await own.from("images").insert(row);
+    const insert = await own.from(IMAGES_TABLE).insert(row);
 
     expect(insert.error).toBeTruthy();
-    expect((await own.from("images").select("id")).data).toEqual([]);
+    expect((await own.from(IMAGES_TABLE).select("id")).data).toEqual([]);
   });
 
   it("can't make its own pending Job stop counting by marking it refused", async () => {
@@ -207,11 +206,11 @@ describe("a User's own Supabase session", () => {
     await putPastJobs(user, recentJobs(USER_LIMIT));
     const own = await supabaseAs(user);
 
-    const raised = await storeJobWithinLimits(own, newJob("a bigger limit, please"), { userLimit: 1_000_000, siteLimit: 1_000_000 });
+    const raised = await storeJobWithinLimits(own, newJob("a bigger limit, please"), { userLimit: RAISED_LIMIT, siteLimit: RAISED_LIMIT });
 
     expect(raised).toMatchObject({ allowed: false, limit: "user" });
     expect((await own.from(JOB_LIMITS_TABLE).select()).data ?? []).toEqual([]);
-    expect((await own.from(JOB_LIMITS_TABLE).upsert({ singleton: true, user_limit: 1_000_000, site_limit: 1_000_000 })).error).toBeTruthy();
+    expect((await own.from(JOB_LIMITS_TABLE).upsert({ singleton: true, user_limit: RAISED_LIMIT, site_limit: RAISED_LIMIT })).error).toBeTruthy();
     expect((await own.from(COUNTED_JOBS_TABLE).select()).data ?? []).toEqual([]);
     expect((await own.from(COUNTED_JOBS_TABLE).delete().eq("user_id", user.id)).error).toBeTruthy();
   });

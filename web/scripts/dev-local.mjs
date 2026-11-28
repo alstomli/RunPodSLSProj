@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { startDemoRunpod } from "./demo-runpod.mjs";
+import { LOCAL_SITE_LIMIT } from "./local-site-limit.mjs";
 
 const web = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
@@ -34,9 +35,7 @@ const env = {
   RUNPOD_API_KEY: "local-dev",
   RUNPOD_ENDPOINT_ID: "local-dev",
   RUNPOD_API_BASE: fakeRunpod ? (await startDemoRunpod()).url : UNREACHABLE_RUNPOD,
-  // Test runs on the shared stack fill a Site limit of 200 within the day. Keep in step with
-  // LOCAL_SITE_LIMIT in test/global-setup.ts: the last server to start sets the stored limit.
-  SITE_LIMIT: process.env.SITE_LIMIT ?? "1000000",
+  SITE_LIMIT: process.env.SITE_LIMIT ?? String(LOCAL_SITE_LIMIT),
 };
 
 const command = prod

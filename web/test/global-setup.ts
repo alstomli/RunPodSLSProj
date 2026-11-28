@@ -3,6 +3,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import type { TestProject } from "vitest/node";
+import { LOCAL_SITE_LIMIT } from "../scripts/local-site-limit.mjs";
 
 const web = path.resolve(__dirname, "..");
 const supabaseCli = path.join(web, "node_modules", "supabase", "dist", "supabase.js");
@@ -11,11 +12,7 @@ const distDir = ".next-test";
 
 export const TEST_RUNPOD = { apiKey: "test-runpod-key", endpointId: "test-endpoint" };
 
-/**
- * The Site limit every server on the shared local stack starts with (tests, the smoke test, the
- * container test and `npm run dev:local`). The last server to start sets the stored limit, so they all use this one.
- */
-export const LOCAL_SITE_LIMIT = 1_000_000;
+export { LOCAL_SITE_LIMIT };
 
 function supabase(...args: string[]) {
   return spawnSync(process.execPath, [supabaseCli, ...args], { cwd: web, encoding: "utf8" });
@@ -96,8 +93,6 @@ export default async function setup(project: TestProject) {
     RUNPOD_ENDPOINT_ID: TEST_RUNPOD.endpointId,
     RUNPOD_API_BASE: `http://127.0.0.1:${runpodPort}`,
     JOB_FOLLOWER: "off",
-    // Every run on the shared stack leaves its Jobs counted for 24 hours, so a Site limit of 200 would
-    // refuse everyone. Site limit tests pass a lower one to the limit check instead.
     SITE_LIMIT: String(LOCAL_SITE_LIMIT),
   };
 

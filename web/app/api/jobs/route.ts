@@ -26,10 +26,10 @@ export async function POST(request: NextRequest) {
   const couldNotSave = () =>
     session.respond(NextResponse.json({ error: "Couldn't save the Job. Try again." }, { status: 500 }));
 
-  const { userLimit, siteLimit } = config();
+  const { jobLimits } = config();
   let check: LimitCheck;
   try {
-    check = await storeJobWithinLimits(session.supabase, { id, ...settings }, { userLimit, siteLimit });
+    check = await storeJobWithinLimits(session.supabase, { id, ...settings }, jobLimits);
   } catch (error) {
     console.error(`Couldn't store Image ${id}: ${errorMessage(error)}`);
     return couldNotSave();
@@ -37,7 +37,7 @@ export async function POST(request: NextRequest) {
   if (!check.allowed) {
     return session.respond(
       NextResponse.json(
-        { error: refusalMessage(check.limit, { userLimit, siteLimit }), limit: check.limit, retryAt: check.retryAt },
+        { error: refusalMessage(check.limit, jobLimits), limit: check.limit, retryAt: check.retryAt },
         { status: 429 },
       ),
     );

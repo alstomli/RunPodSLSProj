@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { processPendingJobs } from "@/lib/follower";
+import { IMAGES_BUCKET } from "@/lib/images";
 import { Browser, createUser, supabaseAs, type TestUser } from "./app";
 import { FakeRunpod, status } from "./fake-runpod";
 import { makePng } from "../scripts/demo-runpod.mjs";
@@ -201,17 +202,17 @@ describe("two Users, A and B", () => {
     const a = await aliceWithAnImage();
     const b = await signedIn();
     const path = `${a.user.id}/${a.image.id}.png`;
-    const asA = await (await supabaseAs(a.user)).storage.from("images").download(path);
+    const asA = await (await supabaseAs(a.user)).storage.from(IMAGES_BUCKET).download(path);
     expect(Buffer.from(await asA.data!.arrayBuffer()), "A can read it, so B's failure is the policy").toEqual(PNG);
 
     const asB = await supabaseAs(b.user);
 
-    const download = await asB.storage.from("images").download(path);
+    const download = await asB.storage.from(IMAGES_BUCKET).download(path);
     expect(download.data).toBeNull();
     expect(download.error).toBeTruthy();
-    const signed = await asB.storage.from("images").createSignedUrl(path, 60);
+    const signed = await asB.storage.from(IMAGES_BUCKET).createSignedUrl(path, 60);
     expect(signed.data).toBeNull();
-    const listing = await asB.storage.from("images").list(a.user.id);
+    const listing = await asB.storage.from(IMAGES_BUCKET).list(a.user.id);
     expect(listing.data ?? []).toEqual([]);
   });
 });
