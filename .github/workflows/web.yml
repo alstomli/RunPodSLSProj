@@ -18,25 +18,25 @@ jobs:
     permissions:
       pull-requests: read
     outputs:
-      web: ${{ steps.filter.outputs.web }}
+      run_check: ${{ steps.filter.outputs.run_check }}
     steps:
-      - name: Find whether web/ changed (if the file list can't be read, run the checks)
+      - name: Find whether anything the web tests read changed (if the file list can't be read, run the checks)
         id: filter
         env:
           GH_TOKEN: ${{ github.token }}
           FILES_URL: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
         run: |
           if ! files=$(gh api --paginate "$FILES_URL" --jq '.[].filename'); then
-            echo "web=true" >> "$GITHUB_OUTPUT"
-          elif grep -qE '^(web/|\.github/workflows/web\.yml$)' <<< "$files"; then
-            echo "web=true" >> "$GITHUB_OUTPUT"
+            echo "run_check=true" >> "$GITHUB_OUTPUT"
+          elif grep -qE '^(web/|database/|worker/handler\.py$|\.github/workflows/web\.yml$)' <<< "$files"; then
+            echo "run_check=true" >> "$GITHUB_OUTPUT"
           else
-            echo "web=false" >> "$GITHUB_OUTPUT"
+            echo "run_check=false" >> "$GITHUB_OUTPUT"
           fi
 
   check:
     needs: changes
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.web != 'false') }}
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.run_check != 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency:
@@ -59,13 +59,13 @@ jobs:
 
       - run: npm ci
 
-      - name: Start the local Supabase stack
+      - name: Start the local Supabase stack from database/ (the supabase script in web/package.json points the CLI there)
         run: |
-          start() { npx supabase start -x studio,mailpit,edge-runtime,logflare,vector,realtime,postgres-meta,supavisor; }
+          start() { npm run supabase -- start -x studio,mailpit,edge-runtime,logflare,vector,realtime,postgres-meta,supavisor; }
           if ! start; then
             echo "::warning::supabase start failed; what holds Supabase's ports:"
             sudo ss -tanp | grep -E ':5432[0-9][[:space:]]' || echo "(nothing)"
-            npx supabase stop --no-backup
+            npm run supabase -- stop --no-backup
             start
           fi
 

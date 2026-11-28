@@ -5,4 +5,4 @@ Every push to `main` that touches the web app publishes the web image's `latest`
 ## Consequences
 
 - Relaxing the ruleset (bypass actors, dropping "up to date", or removing `check` from the required checks) lets untested code reach the published image; add the tests to the publish job first.
-- Every pull request gets a `check` result so it can be required: when nothing under `web/` or the workflow changed, `check` is skipped, which GitHub counts as passed. Those pull requests can't trigger a publish either. If the list of changed files can't be read, `check` runs rather than being skipped.
+- Every pull request gets a `check` result so it can be required: `check` runs when anything the web tests read changed (the web app, the database folder, the Worker's handler, the workflow) and is otherwise skipped, which GitHub counts as passed. Publishing watches only the web app and the workflow. If the list of changed files can't be read, `check` runs rather than being skipped.

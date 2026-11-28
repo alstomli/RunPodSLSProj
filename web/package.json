@@ -12,6 +12,7 @@
     "typecheck": "next typegen && tsc --noEmit",
     "check": "npm run typecheck && npm run lint && npm test",
     "dev:local": "node scripts/dev-local.mjs",
+    "supabase": "supabase --workdir ../database",
     "test:container": "vitest run --config vitest.container.config.mts",
     "test:smoke": "playwright test"
   },

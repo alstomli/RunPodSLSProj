@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import type { TestProject } from "vitest/node";
-import { freePort, LOCAL_SITE_LIMIT, readStack } from "../global-setup";
+import { freePort, LOCAL_SITE_LIMIT, readStack, START_STACK_COMMAND } from "../global-setup";
 
 const web = path.resolve(__dirname, "..", "..");
 const logDir = path.join(web, ".next-test");
@@ -37,7 +37,7 @@ async function waitForContainer(url: string, container: string) {
 
 export default async function setup(project: TestProject) {
   const stack = readStack();
-  if (!stack) throw new Error("The local Supabase stack isn't running. Start it with: npx supabase start");
+  if (!stack) throw new Error(`The local Supabase stack isn't running. Start it with: ${START_STACK_COMMAND}`);
 
   fs.mkdirSync(logDir, { recursive: true });
   let image = process.env.TEST_IMAGE;

@@ -5,7 +5,12 @@ import { defineConfig } from "vitest/config";
 const web = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
-  resolve: { alias: { "@": web } },
+  resolve: {
+    alias: {
+      "@": web,
+      "server-only": path.join(web, "node_modules", "server-only", "empty.js"),
+    },
+  },
   test: {
     include: ["test/container/**/*.test.ts"],
     environment: "node",

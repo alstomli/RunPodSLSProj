@@ -6,6 +6,7 @@ import type { TestProject } from "vitest/node";
 import { LOCAL_SITE_LIMIT } from "../scripts/local-site-limit.mjs";
 
 const web = path.resolve(__dirname, "..");
+const database = path.resolve(web, "..", "database");
 const supabaseCli = path.join(web, "node_modules", "supabase", "dist", "supabase.js");
 const nextCli = path.join(web, "node_modules", "next", "dist", "bin", "next");
 const distDir = ".next-test";
@@ -14,8 +15,10 @@ export const TEST_RUNPOD = { apiKey: "test-runpod-key", endpointId: "test-endpoi
 
 export { LOCAL_SITE_LIMIT };
 
+export const START_STACK_COMMAND = "npm run supabase -- start";
+
 function supabase(...args: string[]) {
-  return spawnSync(process.execPath, [supabaseCli, ...args], { cwd: web, encoding: "utf8" });
+  return spawnSync(process.execPath, [supabaseCli, "--workdir", database, ...args], { cwd: web, encoding: "utf8" });
 }
 
 export function readStack(): Record<string, string> | null {
