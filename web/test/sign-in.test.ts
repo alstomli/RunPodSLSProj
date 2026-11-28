@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { randomUUID } from "node:crypto";
 import { appUrl, Browser, createUser } from "./app";
 
 const redirectPath = (response: Response) => new URL(response.headers.get("location")!, appUrl).pathname;
@@ -18,7 +19,22 @@ describe("a visitor who isn't signed in", () => {
     expect(await response.text()).toContain("Sign in");
   });
 
-  it("gets 401 from every server route except sign-in", async () => {
+  it("finds a link to sign-up on the sign-in page", async () => {
+    const page = await (await new Browser().get("/sign-in")).text();
+
+    expect(page).toMatch(/<a [^>]*href="\/sign-up"[^>]*>Create an account<\/a>/);
+  });
+
+  it("can open the sign-up page, which links back to sign-in", async () => {
+    const response = await new Browser().get("/sign-up");
+
+    expect(response.status).toBe(200);
+    const page = await response.text();
+    expect(page).toContain("Create an account");
+    expect(page).toMatch(/Already have an account\? <a [^>]*href="\/sign-in"[^>]*>Sign in<\/a>/);
+  });
+
+  it("gets 401 from every server route except sign-in and sign-up", async () => {
     const browser = new Browser();
     for (const [method, path] of [
       ["GET", "/api/me"],
@@ -85,12 +101,14 @@ describe("signing in", () => {
     expect(redirectPath(response)).toBe("/");
   });
 
-  it("is not possible through a sign-up page or route", async () => {
+  it("sends a signed-in User from the sign-up page to the main page", async () => {
     const browser = new Browser();
     await browser.signIn(await createUser());
 
-    expect((await browser.get("/sign-up")).status).toBe(404);
-    expect((await browser.post("/api/auth/sign-up", { email: "new@example.test", password: "pw-123456" })).status).toBe(404);
+    const response = await browser.get("/sign-up");
+
+    expect(response.status).toBe(307);
+    expect(redirectPath(response)).toBe("/");
   });
 
   it("with an unknown email gets the same 401 and message", async () => {
@@ -136,5 +154,80 @@ describe("signing out", () => {
     await laptop.post("/api/auth/sign-out");
 
     expect((await phone.get("/api/me")).status).toBe(200);
+  });
+});
+
+const newEmail = () => `user-${randomUUID()}@example.test`;
+
+describe("signing up", () => {
+  it("sets a session as the new User, whose Gallery is empty", async () => {
+    const browser = new Browser();
+    const email = newEmail();
+
+    const response = await browser.post("/api/auth/sign-up", { email, password: "pw-123456" });
+
+    expect(response.status).toBe(200);
+    const me = await browser.get("/api/me");
+    expect(me.status).toBe(200);
+    const { user } = await me.json();
+    expect(user.email).toBe(email);
+    expect(await (await browser.get("/api/images")).json()).toEqual({ images: [] });
+  });
+
+  it("makes an account the User can sign out of and back in to", async () => {
+    const account = { email: newEmail(), password: "pw-123456" };
+    const browser = new Browser();
+    const { user } = await (await browser.post("/api/auth/sign-up", account)).json();
+    await browser.post("/api/auth/sign-out");
+    expect((await browser.get("/api/me")).status).toBe(401);
+
+    await browser.signIn(account);
+
+    expect(await (await browser.get("/api/me")).json()).toEqual({ user: { id: user.id, email: account.email } });
+  });
+
+  it("refuses an email that already has an account", async () => {
+    const existing = await createUser();
+    const browser = new Browser();
+
+    const response = await browser.post("/api/auth/sign-up", { email: existing.email, password: "pw-123456" });
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      error: "This email already has an account. Sign in instead.",
+      fields: { email: "This email already has an account. Sign in instead." },
+    });
+    expect((await browser.get("/api/me")).status).toBe(401);
+  });
+
+  it("refuses a password shorter than 6 characters, and takes one of exactly 6", async () => {
+    const email = newEmail();
+    const browser = new Browser();
+
+    for (const password of ["12345", ""]) {
+      const response = await browser.post("/api/auth/sign-up", { email, password });
+
+      expect(response.status, password).toBe(400);
+      expect(await response.json(), password).toEqual({
+        error: "Use a password of at least 6 characters.",
+        fields: { password: "Use a password of at least 6 characters." },
+      });
+    }
+    expect((await browser.get("/api/me")).status).toBe(401);
+    expect((await browser.post("/api/auth/sign-up", { email, password: "123456" })).status).toBe(200);
+  });
+
+  it("refuses an email that isn't a valid address", async () => {
+    const browser = new Browser();
+    for (const email of ["not-an-email", "", "two@@example.test"]) {
+      const response = await browser.post("/api/auth/sign-up", { email, password: "pw-123456" });
+
+      expect(response.status, email).toBe(400);
+      expect(await response.json(), email).toEqual({
+        error: "Enter a valid email address.",
+        fields: { email: "Enter a valid email address." },
+      });
+    }
+    expect((await browser.get("/api/me")).status).toBe(401);
   });
 });

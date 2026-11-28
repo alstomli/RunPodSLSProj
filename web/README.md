@@ -44,8 +44,10 @@ npm run test:smoke      # Playwright: one browser test from sign-in to download 
 - `--port <port>`: another port than 3000.
 - `--prod`: the production build (run `npm run build` first).
 
-There is no sign-up page. Create Users in Supabase (locally: Studio at http://127.0.0.1:54323,
-or the admin API).
+Anyone can create an account at `/sign-up` with an email and a password (at least 6 characters)
+and is signed straight in, with no email confirmation. The local stack has sign-up switched on
+(`enable_signup` in `supabase/config.jsonc`). Users can also be created in Supabase (locally:
+Studio at http://127.0.0.1:54323, or the admin API).
 
 ### Browser smoke test
 
@@ -129,7 +131,9 @@ real email address, password or key in this repository.
    enough; it pauses after about a week without activity and stores about 1 GB of files).
    Note the project URL, the anon key and the service role key (dashboard: *Project Settings →
    API Keys*; the service role key is a secret, keep it out of the repository).
-   Under *Authentication → Sign In / Providers*, turn off *Allow new users to sign up*.
+   Under *Authentication → Sign In / Providers*, keep *Allow new users to sign up* switched on,
+   and under *Email* switch off *Confirm email*, so a new User is signed straight in. Keep the
+   minimum password length at 6.
 2. **Apply the migrations** (schema, row-level security, Storage bucket and policies) from this
    folder (`web/`, where `supabase/migrations/` is):
    ```sh
@@ -140,9 +144,9 @@ real email address, password or key in this repository.
    Without `--remote`, the Supabase CLI (3.x) pushes to the local stack instead. The dry run lists
    the migrations it would apply; the push asks for the database password you chose in step 1.
    Run the push again whenever new files appear in `supabase/migrations/`.
-3. **Create the first User** in the Supabase dashboard: *Authentication → Users → Add user →
-   Create new user*, with your email and a password, and *Auto Confirm User* ticked.
-   Add more Users the same way.
+3. **Create your own User**: sign up at `/sign-up` once the app is running (step 6), or in the
+   Supabase dashboard: *Authentication → Users → Add user → Create new user*, with your email and
+   a password, and *Auto Confirm User* ticked.
 4. **Make sure the Runpod Secret holding the API key exists**: Runpod console → *Secrets*.
    Note its name; the pod reads it as `{{ RUNPOD_SECRET_<name> }}`. The key needs access to the Endpoint.
 5. **Let the workflow publish to Docker Hub.**
@@ -173,3 +177,15 @@ real email address, password or key in this repository.
 
 Start and stop the pod by hand. A new image is published on every push to `main`; to run it,
 restart or redeploy the pod so it pulls `latest` again, or set the image to the new SHA tag.
+
+## Dealing with a bad User (Owner)
+
+There is no admin page; use the Supabase dashboard, *Authentication → Users*, and find the User
+by email.
+
+- **Ban**: open the User's menu (*…*) and choose *Ban user*, with a duration. A banned User can't
+  sign in or refresh a session until the ban ends; their Images stay. Choose *Unban user* to undo it.
+- **Delete**: choose *Delete user*. This removes the account for good, and with it their Image rows.
+  Their PNG files stay in Storage: first copy the User's id from the dashboard and delete the folder
+  with that name under *Storage → images*. A deleted User can sign up again with the same email,
+  so ban instead when you want them kept out.
