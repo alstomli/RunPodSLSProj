@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { inject } from "vitest";
+import { IMAGES_TABLE } from "@/lib/images";
 
 export const appUrl = inject("appUrl");
 
@@ -16,6 +17,36 @@ export async function createUser(): Promise<TestUser> {
   const { data, error } = await admin.auth.admin.createUser({ email, password, email_confirm: true });
   if (error) throw error;
   return { id: data.user.id, email, password };
+}
+
+export function serviceSupabase() {
+  const env = inject("env");
+  return createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
+
+export type PastJob = { createdAt: Date; refused?: boolean };
+
+export async function putPastJobs(user: TestUser, jobs: PastJob[]): Promise<string[]> {
+  const rows = jobs.map(({ createdAt, refused }) => ({
+    id: randomUUID(),
+    user_id: user.id,
+    runpod_job_id: refused ? null : `job-past-${randomUUID()}`,
+    status: refused ? "failed" : "cancelled",
+    error: refused ? "Runpod refused it." : "Cancelled.",
+    prompt: "a past Job",
+    width: 1024,
+    height: 1024,
+    steps: 28,
+    guidance: 3.5,
+    seed: 1,
+    created_at: createdAt.toISOString(),
+    finished_at: createdAt.toISOString(),
+  }));
+  const { error } = await serviceSupabase().from(IMAGES_TABLE).insert(rows);
+  if (error) throw error;
+  return rows.map((row) => row.id);
 }
 
 export async function supabaseAs(user: TestUser) {

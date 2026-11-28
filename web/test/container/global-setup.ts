@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import type { TestProject } from "vitest/node";
-import { freePort, readStack } from "../global-setup";
+import { freePort, LOCAL_SITE_LIMIT, readStack } from "../global-setup";
 
 const web = path.resolve(__dirname, "..", "..");
 const logDir = path.join(web, ".next-test");
@@ -60,6 +60,7 @@ export default async function setup(project: TestProject) {
     RUNPOD_ENDPOINT_ID: "container-test",
     RUNPOD_API_BASE: UNREACHABLE_RUNPOD,
     JOB_FOLLOWER: "off",
+    SITE_LIMIT: String(LOCAL_SITE_LIMIT),
   };
 
   const port = await freePort();

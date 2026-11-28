@@ -15,10 +15,20 @@ Nothing is baked in at build time, and the browser never talks to Supabase or Ru
 |---|---|
 | `SUPABASE_URL` | The Supabase project's URL |
 | `SUPABASE_ANON_KEY` | The Supabase anon key |
-| `SUPABASE_SERVICE_ROLE_KEY` | The Supabase service key (only the Job follower uses it) |
+| `SUPABASE_SERVICE_ROLE_KEY` | The Supabase service key (the Job follower uses it, the server once at start to store the limits below, and the Jobs route to record Runpod's refusal of a Job) |
 | `RUNPOD_API_KEY` | The Runpod API key |
 | `RUNPOD_ENDPOINT_ID` | The Endpoint to send Jobs to |
 | `RUNPOD_API_BASE` | Optional. Overrides `https://api.runpod.ai/v2/<endpoint id>` |
+| `USER_LIMIT` | Optional, default `20`. The User limit: the most Jobs one User may have counted in any 24 hours |
+| `SITE_LIMIT` | Optional, default `200`. The Site limit: the most Jobs all Users together may have counted in any 24 hours |
+
+A limit that isn't a positive whole number stops the server from starting. A Job counts from the moment it is
+stored, whether it is later cancelled, fails or completes, and even after its Image is deleted; it stops counting
+only if Runpod refuses it. A Job past a limit gets HTTP 429 with `{ error, limit, retryAt }` and never reaches Runpod.
+The server stores the limits in the database when it starts, and the database never allows more than those.
+`limit` is `"user"` or `"site"`; at the Site limit the message says the site has reached its limit for now.
+Against the local stack, the tests and `npm run dev:local` start with a Site limit of 1,000,000, because test
+runs leave hundreds of Jobs counted for 24 hours on the shared stack.
 
 On the pod, `RUNPOD_API_KEY` comes from a Runpod Secret (see [Deploying](#deploying-steps-only-the-owner-can-do)).
 The container listens on port 3000 (`PORT` and `HOSTNAME` are set in the image; leave them alone).
@@ -44,8 +54,10 @@ npm run test:smoke      # Playwright: one browser test from sign-in to download 
 - `--port <port>`: another port than 3000.
 - `--prod`: the production build (run `npm run build` first).
 
-There is no sign-up page. Create Users in Supabase (locally: Studio at http://127.0.0.1:54323,
-or the admin API).
+Anyone can create an account at `/sign-up` with an email and a password (at least 6 characters)
+and is signed straight in, with no email confirmation. The local stack has sign-up switched on
+(`enable_signup` in `supabase/config.jsonc`). Users can also be created in Supabase (locally:
+Studio at http://127.0.0.1:54323, or the admin API).
 
 ### Browser smoke test
 
@@ -69,14 +81,15 @@ These differ from, or go beyond, spec #2. They were reviewed and kept; please do
   holds for `/status` and `/cancel`. For `/run`, only 429 is retried, because a 5xx may have
   queued the Job already, and a retry could queue it twice.
 - **Test seams in the app.** `GET /api/me` exists for the container test (proves the server acts
-  as the User). `processPendingJobs({ userId, now })` lets tests step only their own Jobs and move
-  the clock. `JOB_FOLLOWER=off` turns the follower's timer off.
+  as the User). `processPendingJobs({ userId, now })` lets tests step (and clean up) only their own Jobs
+  and move the clock; a clean-up test must always pass `userId`, since the stack is shared. `JOB_FOLLOWER=off` turns the follower's timer off.
 - **Uploads come before the saved-once update.** The follower uploads the PNG (`upsert: true`)
   and then marks the row completed only if it is still unfinished. Two copies racing may both
   upload, but to the same path, so there is still one file per Image and one completed row.
 
 Beyond the spec: a Job's row is stored before it is submitted, and the User's own session records
-the Runpod Job id (row-level security allows exactly that, once). A Job that still has no Runpod
+the Runpod Job id (row-level security allows exactly that, once). Runpod's refusal is recorded with the
+service key, since a refused Job stops counting against the limits. A Job that still has no Runpod
 id after 2 minutes is marked failed ("never reached Runpod"). `GET /api/jobs/current` gives the
 page the newest unfinished Job after a reload. Next's image optimizer is off
 (`images.unoptimized`), so `/_next/image` can never serve a User's file.
@@ -120,7 +133,29 @@ The GitHub Actions workflow `../.github/workflows/web.yml` has two main jobs:
 `publish` doesn't re-run the tests: `main` takes changes only through pull requests that passed
 `check` and were up to date with `main` (a repository ruleset the owner sets up).
 
+## Images are deleted after 7 days
+
+Every finished Image (completed, failed or cancelled) is deleted 7 days after it was made, so
+storage stays within the Supabase free plan. The Job follower does it on its timer, with the
+service key: for each Image it deletes the PNG in Storage first and then the row, so a crash
+leaves at most a row without a file, which the next run removes, never a file without a row.
+Unfinished Jobs are never deleted. The 7 days are a constant (`IMAGE_RETENTION_MS` in
+`lib/retention.ts`), not a setting. The main page says "Images are deleted after 7 days." above
+the Gallery. The same runs also prune the records of counted Jobs that have left the limits'
+24-hour window, measured on the database's clock; a record still inside the window is never pruned.
+
+A User can also delete one of their own finished Images sooner, with its Delete button in the
+Gallery (`DELETE /api/images/<id>`, which acts as the signed-in User). Row-level security and a
+Storage policy let a User delete only their own finished rows and their own files; an unfinished
+Job has no Delete button (Cancel is for those). If Storage removes nothing, the row stays and the
+request fails, so no file is left without a row. A deleted Image still counts against the User
+and Site limits for its 24 hours.
+
 ## Deploying (steps only the owner can do)
+
+> **Before deploying this version: download any Images you want to keep.** The first clean-up
+> after deployment deletes every existing Image older than 7 days, the Owner's included, and
+> they can't be brought back.
 
 The app runs on a Runpod CPU pod that keeps no data; everything lives in Supabase. Never put a
 real email address, password or key in this repository.
@@ -129,7 +164,9 @@ real email address, password or key in this repository.
    enough; it pauses after about a week without activity and stores about 1 GB of files).
    Note the project URL, the anon key and the service role key (dashboard: *Project Settings →
    API Keys*; the service role key is a secret, keep it out of the repository).
-   Under *Authentication → Sign In / Providers*, turn off *Allow new users to sign up*.
+   Under *Authentication → Sign In / Providers*, keep *Allow new users to sign up* switched on,
+   and under *Email* switch off *Confirm email*, so a new User is signed straight in. Keep the
+   minimum password length at 6.
 2. **Apply the migrations** (schema, row-level security, Storage bucket and policies) from this
    folder (`web/`, where `supabase/migrations/` is):
    ```sh
@@ -140,9 +177,9 @@ real email address, password or key in this repository.
    Without `--remote`, the Supabase CLI (3.x) pushes to the local stack instead. The dry run lists
    the migrations it would apply; the push asks for the database password you chose in step 1.
    Run the push again whenever new files appear in `supabase/migrations/`.
-3. **Create the first User** in the Supabase dashboard: *Authentication → Users → Add user →
-   Create new user*, with your email and a password, and *Auto Confirm User* ticked.
-   Add more Users the same way.
+3. **Create your own User**: sign up at `/sign-up` once the app is running (step 6), or in the
+   Supabase dashboard: *Authentication → Users → Add user → Create new user*, with your email and
+   a password, and *Auto Confirm User* ticked.
 4. **Make sure the Runpod Secret holding the API key exists**: Runpod console → *Secrets*.
    Note its name; the pod reads it as `{{ RUNPOD_SECRET_<name> }}`. The key needs access to the Endpoint.
 5. **Let the workflow publish to Docker Hub.**
@@ -173,3 +210,15 @@ real email address, password or key in this repository.
 
 Start and stop the pod by hand. A new image is published on every push to `main`; to run it,
 restart or redeploy the pod so it pulls `latest` again, or set the image to the new SHA tag.
+
+## Dealing with a bad User (Owner)
+
+There is no admin page; use the Supabase dashboard, *Authentication → Users*, and find the User
+by email.
+
+- **Ban**: open the User's menu (*…*) and choose *Ban user*, with a duration. A banned User can't
+  sign in or refresh a session until the ban ends; their Images stay. Choose *Unban user* to undo it.
+- **Delete**: choose *Delete user*. This removes the account for good, and with it their Image rows.
+  Their PNG files stay in Storage: first copy the User's id from the dashboard and delete the folder
+  with that name under *Storage → images*. A deleted User can sign up again with the same email,
+  so ban instead when you want them kept out.

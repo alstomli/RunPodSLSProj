@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
 import { processPendingJobs } from "@/lib/follower";
+import { IMAGES_BUCKET, IMAGES_TABLE } from "@/lib/images";
 import { Browser, createUser } from "./app";
 import { FakeRunpod, status, type Reply } from "./fake-runpod";
 
@@ -161,9 +162,9 @@ describe("restarts and repeated runs", () => {
     const env = inject("env");
     const own = createClient(env.SUPABASE_URL, env.SUPABASE_ANON_KEY, { auth: { persistSession: false } });
     await own.auth.signInWithPassword({ email: user.email, password: user.password });
-    const rows = await own.from("images").select("id, status");
+    const rows = await own.from(IMAGES_TABLE).select("id, status");
     expect(rows.data).toEqual([{ id: created.id, status: "completed" }]);
-    const files = await own.storage.from("images").list(user.id);
+    const files = await own.storage.from(IMAGES_BUCKET).list(user.id);
     expect(files.data?.map((f) => f.name)).toEqual([`${created.id}.png`]);
   });
 });

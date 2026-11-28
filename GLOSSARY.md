@@ -1,6 +1,6 @@
 # FLUX Image Worker
 
-A personal, non-commercial deployment that turns text prompts into images with FLUX.1-dev on Runpod Serverless.
+A free, non-commercial site that anyone can sign up to, paid for by its Owner, that turns text prompts into images with FLUX.1-dev on Runpod Serverless.
 
 ## Language
 
@@ -24,13 +24,25 @@ _Avoid_: Task, call
 The PNG a job produces from a prompt, together with the settings that made it.
 _Avoid_: Picture, photo
 
+**Owner**:
+The person who runs the deployment and pays for it. The Owner is not a User, though they may also have one.
+_Avoid_: Admin
+
 **User**:
-A person who signs in to make Images. Each User sees only their own Gallery.
+A person who has signed up and signs in to make Images. Each User sees only their own Gallery.
 _Avoid_: Account, member
 
 **Gallery**:
 All the Images one User has made, newest first.
 _Avoid_: History, library
+
+**User limit**:
+The most Jobs one User may have Runpod accept in any 24 hours.
+_Avoid_: Quota
+
+**Site limit**:
+The most Jobs Runpod may accept in any 24 hours from all Users together.
+_Avoid_: Global quota
 
 **Cold start**:
 The wait from a job arriving with no worker running until a worker is ready to process it.

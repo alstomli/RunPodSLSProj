@@ -1,6 +1,11 @@
 import { trustedJson } from "@/lib/utils/unknown";
 
-export type ErrorBody = { error?: string; fields?: Record<string, string> };
+export type ErrorBody = {
+  error?: string;
+  fields?: Record<string, string>;
+  limit?: "user" | "site";
+  retryAt?: string;
+};
 
 export type ApiResult<T> = { ok: true; body: T } | { ok: false; error: string; body: ErrorBody | null };
 
@@ -14,7 +19,7 @@ export async function callApi<T>(
     error,
     offlineError = OFFLINE,
   }: {
-    method?: "GET" | "POST";
+    method?: "GET" | "POST" | "DELETE";
     json?: unknown;
     error: string;
     offlineError?: string;
