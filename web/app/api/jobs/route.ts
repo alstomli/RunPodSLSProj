@@ -1,6 +1,8 @@
 import { randomInt, randomUUID } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
+import { config } from "@/lib/config";
 import { IMAGES_TABLE, toImageView, type ImageRow } from "@/lib/images";
+import { storeJobWithinLimits, type LimitCheck } from "@/lib/limits";
 import { runpodClient } from "@/lib/runpod";
 import { notSignedIn, requestSession } from "@/lib/session";
 import { MAX_SEED, validateSettings } from "@/lib/settings";
@@ -22,12 +24,21 @@ export async function POST(request: NextRequest) {
   const couldNotSave = () =>
     session.respond(NextResponse.json({ error: "Couldn't save the Job. Try again." }, { status: 500 }));
 
-  const stored = await session.supabase
-    .from(IMAGES_TABLE)
-    .insert({ id, user_id: session.user.id, status: "pending", ...settings });
-  if (stored.error) {
-    console.error(`Couldn't store Image ${id}: ${stored.error.message}`);
+  const { userLimit, siteLimit } = config();
+  let check: LimitCheck;
+  try {
+    check = await storeJobWithinLimits(session.supabase, { id, ...settings }, { userLimit, siteLimit });
+  } catch (error) {
+    console.error(`Couldn't store Image ${id}: ${errorMessage(error)}`);
     return couldNotSave();
+  }
+  if (!check.allowed) {
+    return session.respond(
+      NextResponse.json(
+        { error: `You've reached the User limit of ${userLimit} Jobs in 24 hours.`, limit: check.limit, retryAt: check.retryAt },
+        { status: 429 },
+      ),
+    );
   }
 
   const record = (changes: Partial<ImageRow>) =>

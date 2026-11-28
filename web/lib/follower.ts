@@ -1,8 +1,8 @@
 import "server-only";
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { config } from "./config";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { UNFINISHED_STATUSES } from "./image-view";
 import { IMAGES_BUCKET, IMAGES_TABLE, imageFilePath, type ImageRow } from "./images";
+import { serviceClient } from "./service-client";
 import { runpodClient, RunpodError, type Runpod, type RunpodJob, type RunpodStatus } from "./runpod";
 import { errorMessage, field } from "./utils/unknown";
 
@@ -16,15 +16,6 @@ export const RESULT_EXPIRED = "Runpod no longer has this Job (result expired).";
 export const NEVER_SENT_AFTER_MS = 2 * 60_000;
 
 export const NEVER_REACHED_RUNPOD = "The Job never reached Runpod (the server stopped before sending it). Try again.";
-
-let cachedServiceClient: SupabaseClient | undefined;
-
-function serviceClient() {
-  const { supabaseUrl, supabaseServiceRoleKey } = config();
-  return (cachedServiceClient ??= createClient(supabaseUrl, supabaseServiceRoleKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  }));
-}
 
 export async function processPendingJobs(options: ProcessOptions = {}): Promise<void> {
   const service = serviceClient();
