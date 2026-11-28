@@ -1,9 +1,11 @@
 import { randomInt, randomUUID } from "node:crypto";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { NextResponse, type NextRequest } from "next/server";
 import { config } from "@/lib/config";
 import { IMAGES_TABLE, toImageView, type ImageRow } from "@/lib/images";
 import { refusalMessage, storeJobWithinLimits, type LimitCheck } from "@/lib/limits";
 import { runpodClient } from "@/lib/runpod";
+import { serviceClient } from "@/lib/service-client";
 import { notSignedIn, requestSession } from "@/lib/session";
 import { MAX_SEED, validateSettings } from "@/lib/settings";
 import { errorMessage } from "@/lib/utils/unknown";
@@ -24,10 +26,10 @@ export async function POST(request: NextRequest) {
   const couldNotSave = () =>
     session.respond(NextResponse.json({ error: "Couldn't save the Job. Try again." }, { status: 500 }));
 
-  const { userLimit, siteLimit } = config();
+  const { jobLimits } = config();
   let check: LimitCheck;
   try {
-    check = await storeJobWithinLimits(session.supabase, { id, ...settings }, { userLimit, siteLimit });
+    check = await storeJobWithinLimits(session.supabase, { id, ...settings }, jobLimits);
   } catch (error) {
     console.error(`Couldn't store Image ${id}: ${errorMessage(error)}`);
     return couldNotSave();
@@ -35,21 +37,14 @@ export async function POST(request: NextRequest) {
   if (!check.allowed) {
     return session.respond(
       NextResponse.json(
-        { error: refusalMessage(check.limit, { userLimit, siteLimit }), limit: check.limit, retryAt: check.retryAt },
+        { error: refusalMessage(check.limit, jobLimits), limit: check.limit, retryAt: check.retryAt },
         { status: 429 },
       ),
     );
   }
 
-  const record = (changes: Partial<ImageRow>) =>
-    session.supabase
-      .from(IMAGES_TABLE)
-      .update(changes)
-      .eq("id", id)
-      .eq("status", "pending")
-      .is("runpod_job_id", null)
-      .select()
-      .maybeSingle<ImageRow>();
+  const stillUnsent = (client: SupabaseClient, changes: Partial<ImageRow>) =>
+    client.from(IMAGES_TABLE).update(changes).eq("id", id).eq("status", "pending").is("runpod_job_id", null);
 
   const runpod = runpodClient();
   let runpodJobId: string;
@@ -58,14 +53,20 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     const refusal = errorMessage(error);
     console.error(`Runpod refused Image ${id}: ${refusal}`);
-    const failed = await record({ status: "failed", error: refusal, finished_at: new Date().toISOString() });
+    const failed = await stillUnsent(serviceClient(), {
+      status: "failed",
+      error: refusal,
+      finished_at: new Date().toISOString(),
+    });
     if (failed.error) console.error(`Couldn't mark Image ${id} failed: ${failed.error.message}`);
     return session.respond(
       NextResponse.json({ error: "Runpod didn't accept the Job. Try again later.", id }, { status: 502 }),
     );
   }
 
-  const { data, error } = await record({ runpod_job_id: runpodJobId });
+  const { data, error } = await stillUnsent(session.supabase, { runpod_job_id: runpodJobId })
+    .select()
+    .maybeSingle<ImageRow>();
   if (error || !data) {
     console.error(`Couldn't record Runpod Job ${runpodJobId} on Image ${id}: ${error?.message ?? "row not pending"}`);
     await runpod.cancel(runpodJobId).catch(() => undefined);

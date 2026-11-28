@@ -3,7 +3,6 @@ import { trustedJson } from "@/lib/utils/unknown";
 export type ErrorBody = {
   error?: string;
   fields?: Record<string, string>;
-  /** Set when a Job was refused at the User or Site limit, with the time it can be tried again. */
   limit?: "user" | "site";
   retryAt?: string;
 };

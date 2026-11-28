@@ -218,6 +218,16 @@ describe("signing up", () => {
     expect((await browser.post("/api/auth/sign-up", { email, password: "123456" })).status).toBe(200);
   });
 
+  it("says only that sign-up failed when Supabase Auth refuses something other than the email", async () => {
+    const browser = new Browser();
+
+    const response = await browser.post("/api/auth/sign-up", { email: newEmail(), password: "p".repeat(80) });
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "Sign-up failed. Try again." });
+    expect((await browser.get("/api/me")).status).toBe(401);
+  });
+
   it("refuses an email that isn't a valid address", async () => {
     const browser = new Browser();
     for (const email of ["not-an-email", "", "two@@example.test"]) {

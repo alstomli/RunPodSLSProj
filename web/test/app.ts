@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { inject } from "vitest";
+import { IMAGES_TABLE } from "@/lib/images";
 
 export const appUrl = inject("appUrl");
 
@@ -27,7 +28,6 @@ export function serviceSupabase() {
 
 export type PastJob = { createdAt: Date; refused?: boolean };
 
-/** Puts finished Jobs in place for a User at chosen creation times, with the service key. Returns their ids. */
 export async function putPastJobs(user: TestUser, jobs: PastJob[]): Promise<string[]> {
   const rows = jobs.map(({ createdAt, refused }) => ({
     id: randomUUID(),
@@ -44,7 +44,7 @@ export async function putPastJobs(user: TestUser, jobs: PastJob[]): Promise<stri
     created_at: createdAt.toISOString(),
     finished_at: createdAt.toISOString(),
   }));
-  const { error } = await serviceSupabase().from("images").insert(rows);
+  const { error } = await serviceSupabase().from(IMAGES_TABLE).insert(rows);
   if (error) throw error;
   return rows.map((row) => row.id);
 }

@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { processPendingJobs } from "@/lib/follower";
-import { Browser, createUser, supabaseAs, type TestUser } from "./app";
+import { IMAGES_BUCKET, IMAGES_TABLE, imageFilePath } from "@/lib/images";
+import { Browser, createUser, serviceSupabase, supabaseAs, type TestUser } from "./app";
 import { FakeRunpod, status } from "./fake-runpod";
 
 const PNG = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.from("an Image to delete")]);
@@ -112,6 +113,25 @@ describe("deleting an Image", () => {
     expect(await galleryIds(browser)).toEqual([image.id]);
   });
 
+  it("keeps the Image when its file can't be removed, so no file is left behind without a row", async () => {
+    const a = await signedIn();
+    const aImage = await makeImage(a.user, a.browser, "A's Image");
+    const b = await signedIn();
+    const bImage = await makeImage(b.user, b.browser, "B's Image, pointing at A's file");
+    const moved = await serviceSupabase()
+      .from(IMAGES_TABLE)
+      .update({ file_path: imageFilePath(a.user.id, aImage.id) })
+      .eq("id", bImage.id);
+    if (moved.error) throw moved.error;
+
+    const response = await b.browser.request("DELETE", `/api/images/${bImage.id}`);
+
+    expect(response.status).toBe(500);
+    expect(await galleryIds(b.browser), "the row stays").toEqual([bImage.id]);
+    expect((await a.browser.get(`/api/images/${aImage.id}/file`)).status).toBe(200);
+    await serviceSupabase().storage.from(IMAGES_BUCKET).remove([imageFilePath(b.user.id, bImage.id)]);
+  });
+
   it("is a 404 the second time", async () => {
     const { user, browser } = await signedIn();
     const image = await makeImage(user, browser, "deleted twice");
@@ -128,8 +148,8 @@ describe("a User's own Supabase session", () => {
     const b = await signedIn();
     const asB = await supabaseAs(b.user);
 
-    const row = await asB.from("images").delete().eq("id", image.id).select();
-    const file = await asB.storage.from("images").remove([`${a.user.id}/${image.id}.png`]);
+    const row = await asB.from(IMAGES_TABLE).delete().eq("id", image.id).select();
+    const file = await asB.storage.from(IMAGES_BUCKET).remove([`${a.user.id}/${image.id}.png`]);
 
     expect(row.data ?? []).toEqual([]);
     expect(file.data ?? []).toEqual([]);
@@ -144,7 +164,7 @@ describe("a User's own Supabase session", () => {
     await processPendingJobs({ userId: user.id });
     const own = await supabaseAs(user);
 
-    const row = await own.from("images").delete().eq("id", job.id).select();
+    const row = await own.from(IMAGES_TABLE).delete().eq("id", job.id).select();
 
     expect(row.data ?? []).toEqual([]);
     expect(await galleryIds(browser)).toEqual([job.id]);
@@ -155,8 +175,8 @@ describe("a User's own Supabase session", () => {
     const image = await makeImage(user, browser, "mine to delete");
     const own = await supabaseAs(user);
 
-    const file = await own.storage.from("images").remove([`${user.id}/${image.id}.png`]);
-    const row = await own.from("images").delete().eq("id", image.id).select("id");
+    const file = await own.storage.from(IMAGES_BUCKET).remove([`${user.id}/${image.id}.png`]);
+    const row = await own.from(IMAGES_TABLE).delete().eq("id", image.id).select("id");
 
     expect(file.data?.map((f) => f.name)).toEqual([`${user.id}/${image.id}.png`]);
     expect(row.data).toEqual([{ id: image.id }]);

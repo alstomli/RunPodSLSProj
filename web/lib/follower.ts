@@ -2,14 +2,12 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { UNFINISHED_STATUSES } from "./image-view";
 import { IMAGES_BUCKET, IMAGES_TABLE, imageFilePath, type ImageRow } from "./images";
+import { deleteExpiredImages, pruneCountedJobs, type RetentionOptions } from "./retention";
 import { serviceClient } from "./service-client";
 import { runpodClient, RunpodError, type Runpod, type RunpodJob, type RunpodStatus } from "./runpod";
 import { errorMessage, field } from "./utils/unknown";
 
-export type ProcessOptions = {
-  userId?: string;
-  now?: number;
-};
+export type ProcessOptions = RetentionOptions;
 
 export const RESULT_EXPIRED = "Runpod no longer has this Job (result expired).";
 
@@ -21,7 +19,7 @@ export async function processPendingJobs(options: ProcessOptions = {}): Promise<
   const service = serviceClient();
   await failJobsThatNeverReachedRunpod(service, options);
   await deleteExpiredImages(service, options);
-  await pruneAcceptedJobs(service, options);
+  await pruneCountedJobs(service, options);
 
   let query = service
     .from(IMAGES_TABLE)
@@ -53,64 +51,6 @@ async function failJobsThatNeverReachedRunpod(service: SupabaseClient, { userId,
   if (userId) update = update.eq("user_id", userId);
   const { error } = await update;
   if (error) console.error(`Job follower: couldn't fail Jobs that never reached Runpod: ${error.message}`);
-}
-
-/** Finished Images are deleted this long after they were made (spec #31). A constant, not a setting. */
-export const IMAGE_RETENTION_MS = 7 * 24 * 60 * 60_000;
-
-/** At most this many expired Images per run, so one run stays short. */
-const DELETE_BATCH = 100;
-
-/**
- * Deletes finished Images made more than IMAGE_RETENTION_MS before `now`: the file first, then the row.
- * A crash between the two leaves a row without a file, which the next run deletes; never an orphaned file.
- */
-async function deleteExpiredImages(service: SupabaseClient, { userId, now = Date.now() }: ProcessOptions) {
-  const cutoff = new Date(now - IMAGE_RETENTION_MS).toISOString();
-  let query = service
-    .from(IMAGES_TABLE)
-    .select("id, user_id, file_path")
-    .not("status", "in", `(${UNFINISHED_STATUSES.join(",")})`)
-    .lt("created_at", cutoff)
-    .order("created_at", { ascending: true })
-    .limit(DELETE_BATCH);
-  if (userId) query = query.eq("user_id", userId);
-  const { data: rows, error } = await query.overrideTypes<Pick<ImageRow, "id" | "user_id" | "file_path">[], { merge: false }>();
-  if (error) {
-    console.error(`Job follower: couldn't list expired Images: ${error.message}`);
-    return;
-  }
-  for (const row of rows ?? []) {
-    if (row.file_path) {
-      const removed = await service.storage.from(IMAGES_BUCKET).remove([row.file_path]);
-      if (removed.error) {
-        console.error(`Job follower: couldn't delete the file of expired Image ${row.id}: ${removed.error.message}`);
-        continue;
-      }
-    }
-    const deleted = await service
-      .from(IMAGES_TABLE)
-      .delete()
-      .eq("id", row.id)
-      .not("status", "in", `(${UNFINISHED_STATUSES.join(",")})`)
-      .lt("created_at", cutoff);
-    if (deleted.error) console.error(`Job follower: couldn't delete expired Image ${row.id}: ${deleted.error.message}`);
-  }
-}
-
-/** How long a record of an accepted Job counts against the limits (the window in create_pending_job()). */
-export const LIMIT_WINDOW_MS = 24 * 60 * 60_000;
-
-/**
- * Prunes records of accepted Jobs that have left the limits' window. The window is measured on the real
- * clock, never on a `now` moved ahead, so a record still inside it is never pruned.
- */
-async function pruneAcceptedJobs(service: SupabaseClient, { userId, now = Date.now() }: ProcessOptions) {
-  const cutoff = new Date(Math.min(now, Date.now()) - LIMIT_WINDOW_MS).toISOString();
-  let prune = service.from("accepted_jobs").delete().lt("created_at", cutoff);
-  if (userId) prune = prune.eq("user_id", userId);
-  const { error } = await prune;
-  if (error) console.error(`Job follower: couldn't prune old records of accepted Jobs: ${error.message}`);
 }
 
 type Outcome =
