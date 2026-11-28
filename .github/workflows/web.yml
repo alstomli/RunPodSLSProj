@@ -59,13 +59,13 @@ jobs:
 
       - run: npm ci
 
-      - name: Start the local Supabase stack
+      - name: Start the local Supabase stack from database/ (the supabase script in web/package.json points the CLI there)
         run: |
-          start() { npx supabase start -x studio,mailpit,edge-runtime,logflare,vector,realtime,postgres-meta,supavisor; }
+          start() { npm run supabase -- start -x studio,mailpit,edge-runtime,logflare,vector,realtime,postgres-meta,supavisor; }
           if ! start; then
             echo "::warning::supabase start failed; what holds Supabase's ports:"
             sudo ss -tanp | grep -E ':5432[0-9][[:space:]]' || echo "(nothing)"
-            npx supabase stop --no-backup
+            npm run supabase -- stop --no-backup
             start
           fi
 

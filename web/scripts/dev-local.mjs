@@ -6,6 +6,8 @@ import { startDemoRunpod } from "./demo-runpod.mjs";
 import { LOCAL_SITE_LIMIT } from "./local-site-limit.mjs";
 
 const web = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const database = path.resolve(web, "..", "database");
+const supabaseCli = path.join(web, "node_modules/supabase/dist/supabase.js");
 const args = process.argv.slice(2);
 const prod = args.includes("--prod");
 const portIndex = args.indexOf("--port");
@@ -13,7 +15,7 @@ const port = portIndex >= 0 ? args[portIndex + 1] : "3000";
 const fakeRunpod = args.includes("--fake-runpod");
 const UNREACHABLE_RUNPOD = "http://127.0.0.1:9";
 
-const status = spawnSync(process.execPath, [path.join(web, "node_modules/supabase/dist/supabase.js"), "status", "-o", "env"], {
+const status = spawnSync(process.execPath, [supabaseCli, "--workdir", database, "status", "-o", "env"], {
   cwd: web,
   encoding: "utf8",
 });
@@ -23,7 +25,7 @@ for (const line of status.stdout.split(/\r?\n/)) {
   if (match) stack[match[1]] = match[2];
 }
 if (!stack.API_URL) {
-  console.error("The local Supabase stack isn't running. Start it with: npx supabase start");
+  console.error("The local Supabase stack isn't running. Start it with: npm run supabase -- start");
   process.exit(1);
 }
 
