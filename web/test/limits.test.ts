@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+import { IMAGES_TABLE } from "@/lib/images";
 import { refusalMessage, storeJobWithinLimits, type NewJob } from "@/lib/limits";
 import { Browser, createUser, putPastJobs, serviceSupabase, supabaseAs, type PastJob } from "./app";
 import { FakeRunpod } from "./fake-runpod";
+import { LOCAL_SITE_LIMIT } from "./global-setup";
 
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
@@ -182,6 +184,22 @@ describe("a User's own Supabase session", () => {
 
     expect(insert.error).toBeTruthy();
     expect((await own.from("images").select("id")).data).toEqual([]);
+  });
+
+  it("can't make its own pending Job stop counting by marking it refused", async () => {
+    const user = await createUser();
+    await putPastJobs(user, recentJobs(USER_LIMIT - 1));
+    const own = await supabaseAs(user);
+    const limits = { userLimit: USER_LIMIT, siteLimit: LOCAL_SITE_LIMIT };
+    const stored = await storeJobWithinLimits(own, newJob("the last one today"), limits);
+    if (!stored.allowed) throw new Error("the last Job of the day was refused");
+
+    await own
+      .from(IMAGES_TABLE)
+      .update({ status: "failed", error: "Runpod refused it.", finished_at: new Date().toISOString() })
+      .eq("id", stored.job.id);
+
+    expect(await storeJobWithinLimits(own, newJob("one too many"), limits)).toMatchObject({ allowed: false, limit: "user" });
   });
 
   it("can't raise its own limit by calling the limit check itself, nor see or change the limits and the count", async () => {
