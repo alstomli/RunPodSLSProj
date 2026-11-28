@@ -36,6 +36,10 @@ export function Gallery() {
     return () => window.removeEventListener(GALLERY_CHANGED, load);
   }, [load]);
 
+  const removeImage = useCallback((id: string) => {
+    setImages((current) => current?.filter((image) => image.id !== id) ?? null);
+  }, []);
+
   const waiting = images?.some((image) => !isFinished(image.status)) ?? false;
   useEffect(() => {
     if (!waiting) return;
@@ -57,7 +61,7 @@ export function Gallery() {
       {images && images.length > 0 && (
         <ul className="gallery">
           {images.map((image) => (
-            <GalleryItem key={image.id} image={image} />
+            <GalleryItem key={image.id} image={image} onDeleted={removeImage} />
           ))}
         </ul>
       )}
@@ -65,8 +69,25 @@ export function Gallery() {
   );
 }
 
-function GalleryItem({ image }: { image: ImageView }) {
+function GalleryItem({ image, onDeleted }: { image: ImageView; onDeleted: (id: string) => void }) {
   const done = image.status === "completed";
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  async function deleteImage() {
+    if (!window.confirm("Delete this Image?")) return;
+    setDeleting(true);
+    setDeleteError(null);
+    const result = await callApi(`/api/images/${image.id}`, {
+      method: "DELETE",
+      error: "Couldn't delete the Image. Try again.",
+      offlineError: "Can't reach the server to delete the Image.",
+    });
+    if (result.ok) return onDeleted(image.id);
+    setDeleting(false);
+    setDeleteError(result.error);
+  }
+
   return (
     <li className="gallery-item" data-image-id={image.id}>
       {done ? (
@@ -86,10 +107,18 @@ function GalleryItem({ image }: { image: ImageView }) {
           {!done && <> · {STATUS_LABELS[image.status]}</>}
         </p>
         {image.error && <p className="error">{image.error}</p>}
-        {done && (
-          <div>
-            <DownloadLink image={image} />
+        {isFinished(image.status) && (
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            {done && <DownloadLink image={image} />}
+            <button type="button" className="secondary" onClick={deleteImage} disabled={deleting}>
+              Delete
+            </button>
           </div>
+        )}
+        {deleteError && (
+          <p role="alert" className="error">
+            {deleteError}
+          </p>
         )}
       </div>
     </li>
