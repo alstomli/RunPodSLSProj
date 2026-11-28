@@ -12,6 +12,10 @@ The five canonical roles, each label named after its role. See `docs/agents/tria
 
 Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
 
+### Pull requests
+
+Before writing or editing a PR body, read `docs/agents/pull-requests.md` (required sections, breaking changes, screenshots).
+
 ### Web app
 
 Before running, testing or writing code in `web/`, read `docs/agents/web-dev.md` (shared Supabase stack, Next 16 docs, browser and Windows gotchas).
