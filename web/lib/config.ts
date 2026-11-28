@@ -8,6 +8,10 @@ export type Config = {
   runpodEndpointId: string;
   runpodApiBase: string;
   jobFollowerTimer: boolean;
+  /** The most Jobs one User may have counted in any 24 hours. */
+  userLimit: number;
+  /** The most Jobs all Users together may have counted in any 24 hours. */
+  siteLimit: number;
 };
 
 const REQUIRED = [
@@ -33,7 +37,18 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     runpodEndpointId: endpointId,
     runpodApiBase: (env.RUNPOD_API_BASE?.trim() || `https://api.runpod.ai/v2/${endpointId}`).replace(/\/+$/, ""),
     jobFollowerTimer: env.JOB_FOLLOWER?.trim().toLowerCase() !== "off",
+    userLimit: positiveWholeNumber(env, "USER_LIMIT", 20),
+    siteLimit: positiveWholeNumber(env, "SITE_LIMIT", 200),
   };
+}
+
+function positiveWholeNumber(env: Record<string, string | undefined>, name: string, fallback: number) {
+  const text = env[name]?.trim();
+  if (!text) return fallback;
+  if (!/^[1-9][0-9]*$/.test(text) || !Number.isSafeInteger(Number(text))) {
+    throw new Error(`${name} must be a positive whole number, not "${text}"`);
+  }
+  return Number(text);
 }
 
 let cached: Config | undefined;

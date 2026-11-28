@@ -15,10 +15,17 @@ Nothing is baked in at build time, and the browser never talks to Supabase or Ru
 |---|---|
 | `SUPABASE_URL` | The Supabase project's URL |
 | `SUPABASE_ANON_KEY` | The Supabase anon key |
-| `SUPABASE_SERVICE_ROLE_KEY` | The Supabase service key (only the Job follower uses it) |
+| `SUPABASE_SERVICE_ROLE_KEY` | The Supabase service key (only the Job follower uses it, and the server once at start to store the limits below) |
 | `RUNPOD_API_KEY` | The Runpod API key |
 | `RUNPOD_ENDPOINT_ID` | The Endpoint to send Jobs to |
 | `RUNPOD_API_BASE` | Optional. Overrides `https://api.runpod.ai/v2/<endpoint id>` |
+| `USER_LIMIT` | Optional, default `20`. The User limit: the most Jobs one User may have counted in any 24 hours |
+| `SITE_LIMIT` | Optional, default `200`. The Site limit: the most Jobs all Users together may have counted in any 24 hours |
+
+A limit that isn't a positive whole number stops the server from starting. A Job counts from the moment it is
+stored, whether it is later cancelled, fails or completes, and even after its Image is deleted; it stops counting
+only if Runpod refuses it. A Job past a limit gets HTTP 429 with `{ error, limit, retryAt }` and never reaches Runpod.
+The server stores the limits in the database when it starts, and the database never allows more than those.
 
 On the pod, `RUNPOD_API_KEY` comes from a Runpod Secret (see [Deploying](#deploying-steps-only-the-owner-can-do)).
 The container listens on port 3000 (`PORT` and `HOSTNAME` are set in the image; leave them alone).

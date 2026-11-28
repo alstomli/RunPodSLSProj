@@ -1,5 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { processPendingJobs } from "@/lib/follower";
+import { storeJobWithinLimits } from "@/lib/limits";
 import { Browser, createUser, supabaseAs } from "./app";
 import { FakeRunpod, status } from "./fake-runpod";
 
@@ -204,9 +206,9 @@ describe("another User", () => {
 });
 
 describe("a User's own Supabase session", () => {
-  const row = { status: "pending", prompt: "by hand", width: 1024, height: 1024, steps: 28, guidance: 3.5, seed: 1 };
+  const row = { prompt: "by hand", width: 1024, height: 1024, steps: 28, guidance: 3.5, seed: 1 };
 
-  it("can't change a Job once it is sent, nor start a row as anything but a new Job", async () => {
+  it("can't change a Job once it is sent, nor store a row itself", async () => {
     const { user, browser } = await signedIn();
     runpod.script({});
     const created = await (await browser.post("/api/jobs", { prompt: "mine" })).json();
@@ -217,8 +219,8 @@ describe("a User's own Supabase session", () => {
       expect(update.data ?? [], JSON.stringify(changes)).toEqual([]);
     }
     expect((await own.from("images").update({ file_path: "x.png" }).eq("id", created.id).select()).error).toBeTruthy();
-    for (const extra of [{ runpod_job_id: "job-made-up" }, { status: "completed", file_path: "x.png" }, { status: "failed", error: "x" }]) {
-      const insert = await own.from("images").insert({ ...row, user_id: user.id, ...extra });
+    for (const extra of [{}, { runpod_job_id: "job-made-up" }, { status: "completed", file_path: "x.png" }, { status: "failed", error: "x" }]) {
+      const insert = await own.from("images").insert({ ...row, status: "pending", user_id: user.id, ...extra });
       expect(insert.error, JSON.stringify(extra)).toBeTruthy();
     }
 
@@ -230,13 +232,13 @@ describe("a User's own Supabase session", () => {
     const other = await signedIn();
     const own = await supabaseAs(user);
     const theirs = await supabaseAs(other.user);
-    const inserted = await theirs.from("images").insert({ ...row, user_id: other.user.id }).select().single();
-    expect(inserted.error).toBeNull();
+    const stored = await storeJobWithinLimits(theirs, { ...row, id: randomUUID() }, { userLimit: 20, siteLimit: 200 });
+    if (!stored.allowed) throw new Error("the other User's new Job was refused");
 
-    const update = await own.from("images").update({ runpod_job_id: "job-hijack" }).eq("id", inserted.data.id).select();
+    const update = await own.from("images").update({ runpod_job_id: "job-hijack" }).eq("id", stored.job.id).select();
 
     expect(update.data ?? []).toEqual([]);
-    const job = await (await other.browser.get(`/api/jobs/${inserted.data.id}`)).json();
+    const job = await (await other.browser.get(`/api/jobs/${stored.job.id}`)).json();
     expect(job.status).toBe("pending");
   });
 });

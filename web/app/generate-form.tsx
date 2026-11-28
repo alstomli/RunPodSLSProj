@@ -59,7 +59,7 @@ export function GenerateForm({ disabled, onCreated }: { disabled: boolean; onCre
     if (result.ok) onCreated(result.body);
     else {
       showErrors(result.body?.fields ?? {});
-      setError(result.error);
+      setError(withRetryTime(result.error, result.body?.retryAt));
     }
     setSending(false);
   }
@@ -133,6 +133,12 @@ export function GenerateForm({ disabled, onCreated }: { disabled: boolean; onCre
       </div>
     </form>
   );
+}
+
+function withRetryTime(error: string, retryAt: string | undefined) {
+  const at = retryAt ? new Date(retryAt) : null;
+  if (!at || Number.isNaN(at.getTime())) return error;
+  return `${error} You can try again at ${at.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}.`;
 }
 
 function Field({ name, label, error, children }: { name: SettingsField; label: string; error?: string; children: ReactNode }) {
