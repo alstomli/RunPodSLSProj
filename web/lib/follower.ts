@@ -2,6 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { UNFINISHED_STATUSES } from "./image-view";
 import { IMAGES_BUCKET, IMAGES_TABLE, imageFilePath, type ImageRow } from "./images";
+import { COUNTED_JOBS_TABLE } from "./limits";
 import { serviceClient } from "./service-client";
 import { runpodClient, RunpodError, type Runpod, type RunpodJob, type RunpodStatus } from "./runpod";
 import { errorMessage, field } from "./utils/unknown";
@@ -107,10 +108,10 @@ export const LIMIT_WINDOW_MS = 24 * 60 * 60_000;
  */
 async function pruneAcceptedJobs(service: SupabaseClient, { userId, now = Date.now() }: ProcessOptions) {
   const cutoff = new Date(Math.min(now, Date.now()) - LIMIT_WINDOW_MS).toISOString();
-  let prune = service.from("accepted_jobs").delete().lt("created_at", cutoff);
+  let prune = service.from(COUNTED_JOBS_TABLE).delete().lt("created_at", cutoff);
   if (userId) prune = prune.eq("user_id", userId);
   const { error } = await prune;
-  if (error) console.error(`Job follower: couldn't prune old records of accepted Jobs: ${error.message}`);
+  if (error) console.error(`Job follower: couldn't prune old records of counted Jobs: ${error.message}`);
 }
 
 type Outcome =

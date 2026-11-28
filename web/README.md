@@ -140,7 +140,7 @@ service key: for each Image it deletes the PNG in Storage first and then the row
 leaves at most a row without a file, which the next run removes, never a file without a row.
 Unfinished Jobs are never deleted. The 7 days are a constant (`IMAGE_RETENTION_MS` in
 `lib/follower.ts`), not a setting. The main page says "Images are deleted after 7 days." above
-the Gallery. The same runs also prune the records of accepted Jobs that have left the limits'
+the Gallery. The same runs also prune the records of counted Jobs that have left the limits'
 24-hour window; a record still inside the window is never pruned.
 
 A User can also delete one of their own finished Images sooner, with its Delete button in the

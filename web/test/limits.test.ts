@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { IMAGES_TABLE } from "@/lib/images";
-import { refusalMessage, storeJobWithinLimits, type NewJob } from "@/lib/limits";
+import { COUNTED_JOBS_TABLE, JOB_LIMITS_TABLE, refusalMessage, storeJobWithinLimits, type NewJob } from "@/lib/limits";
 import { Browser, createUser, putPastJobs, serviceSupabase, supabaseAs, type PastJob } from "./app";
 import { FakeRunpod } from "./fake-runpod";
 import { LOCAL_SITE_LIMIT } from "./global-setup";
@@ -141,7 +141,7 @@ describe("the limit check", () => {
 /** The Jobs from all Users counted against the Site limit right now, and the oldest one's creation time. */
 async function siteJobsInWindow() {
   const { data, count, error } = await serviceSupabase()
-    .from("accepted_jobs")
+    .from(COUNTED_JOBS_TABLE)
     .select("created_at", { count: "exact" })
     .eq("refused", false)
     .gt("created_at", new Date(Date.now() - DAY).toISOString())
@@ -210,9 +210,9 @@ describe("a User's own Supabase session", () => {
     const raised = await storeJobWithinLimits(own, newJob("a bigger limit, please"), { userLimit: 1_000_000, siteLimit: 1_000_000 });
 
     expect(raised).toMatchObject({ allowed: false, limit: "user" });
-    expect((await own.from("job_limits").select()).data ?? []).toEqual([]);
-    expect((await own.from("job_limits").upsert({ singleton: true, user_limit: 1_000_000, site_limit: 1_000_000 })).error).toBeTruthy();
-    expect((await own.from("accepted_jobs").select()).data ?? []).toEqual([]);
-    expect((await own.from("accepted_jobs").delete().eq("user_id", user.id)).error).toBeTruthy();
+    expect((await own.from(JOB_LIMITS_TABLE).select()).data ?? []).toEqual([]);
+    expect((await own.from(JOB_LIMITS_TABLE).upsert({ singleton: true, user_limit: 1_000_000, site_limit: 1_000_000 })).error).toBeTruthy();
+    expect((await own.from(COUNTED_JOBS_TABLE).select()).data ?? []).toEqual([]);
+    expect((await own.from(COUNTED_JOBS_TABLE).delete().eq("user_id", user.id)).error).toBeTruthy();
   });
 });

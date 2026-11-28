@@ -5,6 +5,9 @@ import { serviceClient } from "./service-client";
 import type { Settings } from "./settings";
 import { trustedJson } from "./utils/unknown";
 
+export const COUNTED_JOBS_TABLE = "counted_jobs";
+export const JOB_LIMITS_TABLE = "job_limits";
+
 /** The most Jobs counted in any 24 hours: per User, and for all Users together. */
 export type JobLimits = { userLimit: number; siteLimit: number };
 
@@ -48,7 +51,7 @@ export function refusalMessage(limit: LimitName, { userLimit }: JobLimits) {
 /** Writes the limits the server started with, so the database never allows more (service key, at boot). */
 export async function publishJobLimits({ userLimit, siteLimit }: JobLimits) {
   const { error } = await serviceClient()
-    .from("job_limits")
+    .from(JOB_LIMITS_TABLE)
     .upsert({ singleton: true, user_limit: userLimit, site_limit: siteLimit, updated_at: new Date().toISOString() });
   if (error) throw new Error(`Couldn't publish the Job limits: ${error.message}`);
 }
