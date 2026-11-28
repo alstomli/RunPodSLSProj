@@ -2,7 +2,6 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { UNFINISHED_STATUSES } from "./image-view";
 import { IMAGES_BUCKET, IMAGES_TABLE, imageFilePath, type ImageRow } from "./images";
-import { COUNTED_JOBS_TABLE } from "./limits";
 import { serviceClient } from "./service-client";
 import { runpodClient, RunpodError, type Runpod, type RunpodJob, type RunpodStatus } from "./runpod";
 import { errorMessage, field } from "./utils/unknown";
@@ -22,7 +21,7 @@ export async function processPendingJobs(options: ProcessOptions = {}): Promise<
   const service = serviceClient();
   await failJobsThatNeverReachedRunpod(service, options);
   await deleteExpiredImages(service, options);
-  await pruneAcceptedJobs(service, options);
+  await pruneCountedJobs(service, options);
 
   let query = service
     .from(IMAGES_TABLE)
@@ -99,18 +98,8 @@ async function deleteExpiredImages(service: SupabaseClient, { userId, now = Date
   }
 }
 
-/** How long a record of an accepted Job counts against the limits (the window in create_pending_job()). */
-export const LIMIT_WINDOW_MS = 24 * 60 * 60_000;
-
-/**
- * Prunes records of accepted Jobs that have left the limits' window. The window is measured on the real
- * clock, never on a `now` moved ahead, so a record still inside it is never pruned.
- */
-async function pruneAcceptedJobs(service: SupabaseClient, { userId, now = Date.now() }: ProcessOptions) {
-  const cutoff = new Date(Math.min(now, Date.now()) - LIMIT_WINDOW_MS).toISOString();
-  let prune = service.from(COUNTED_JOBS_TABLE).delete().lt("created_at", cutoff);
-  if (userId) prune = prune.eq("user_id", userId);
-  const { error } = await prune;
+async function pruneCountedJobs(service: SupabaseClient, { userId }: ProcessOptions) {
+  const { error } = await service.rpc("prune_counted_jobs", { only_user: userId ?? null });
   if (error) console.error(`Job follower: couldn't prune old records of counted Jobs: ${error.message}`);
 }
 

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
 import { processPendingJobs } from "@/lib/follower";
 import { Browser, createUser, putPastJobs, serviceSupabase, type TestUser } from "./app";
 import { FakeRunpod, status } from "./fake-runpod";
@@ -117,6 +117,25 @@ describe("the 7-day clean-up", () => {
     const response = await browser.post("/api/jobs", { prompt: "one too many" });
     expect(response.status).toBe(429);
     expect(runpod.requests).toHaveLength(0);
+  });
+
+  it("measures the 24-hour window on the database's clock, even when the server's clock runs ahead", async () => {
+    const { user, browser } = await signedIn();
+    await putPastJobs(
+      user,
+      Array.from({ length: 20 }, (_, i) => ({ createdAt: new Date(Date.now() - 23 * HOUR + i * 60_000) })),
+    );
+    const serverClockAhead = Date.now() + 2 * HOUR;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(serverClockAhead);
+    try {
+      await processPendingJobs({ userId: user.id });
+    } finally {
+      clock.mockRestore();
+    }
+
+    runpod.script({});
+    const response = await browser.post("/api/jobs", { prompt: "one too many" });
+    expect(response.status, "the Jobs made 23 hours ago still count").toBe(429);
   });
 });
 
