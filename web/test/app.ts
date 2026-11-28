@@ -62,13 +62,15 @@ export async function supabaseAs(user: TestUser) {
 export class Browser {
   readonly cookies = new Map<string, string>();
 
+  constructor(private readonly baseUrl: string = appUrl) {}
+
   async request(method: string, path: string, body?: unknown): Promise<Response> {
     const headers: Record<string, string> = {};
     if (this.cookies.size) {
       headers.Cookie = [...this.cookies].map(([name, value]) => `${name}=${value}`).join("; ");
     }
     if (body !== undefined) headers["Content-Type"] = "application/json";
-    const response = await fetch(`${appUrl}${path}`, {
+    const response = await fetch(`${this.baseUrl}${path}`, {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -93,7 +95,7 @@ export class Browser {
   }
 
   clone() {
-    const copy = new Browser();
+    const copy = new Browser(this.baseUrl);
     for (const [name, value] of this.cookies) copy.cookies.set(name, value);
     return copy;
   }

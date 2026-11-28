@@ -1,11 +1,50 @@
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import http from "node:http";
+import { promisify } from "node:util";
 import { describe, expect, inject, it } from "vitest";
 import { appUrl, Browser, createUser } from "../app";
+import { FakeGrafana, TEST_GRAFANA } from "../fake-grafana";
+import { freePort } from "../global-setup";
 
 const image = inject("image");
 
 function docker(...args: string[]) {
   return spawnSync("docker", args, { encoding: "utf8", timeout: 60_000 });
+}
+
+function dockerWhileTheFakesAnswer(...args: string[]) {
+  return promisify(execFile)("docker", args, { encoding: "utf8", timeout: 60_000 });
+}
+
+function fromContainer(url: string) {
+  return url.replace("//127.0.0.1", "//host.docker.internal");
+}
+
+const DOCKER_KILLS_AFTER_SECONDS = 20;
+
+async function runpodWhereOnlyOneJobIsKnown() {
+  const jobId = `job-container-${randomUUID()}`;
+  const server = http.createServer((req, res) => {
+    req.resume();
+    const status = req.url === "/run" ? "IN_QUEUE" : req.url === `/status/${jobId}` ? "CANCELLED" : null;
+    if (status === null) {
+      req.socket.destroy();
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ id: jobId, status }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "0.0.0.0", resolve));
+  const address = server.address();
+  if (address === null || typeof address === "string") throw new Error("The container's fake Runpod isn't listening on a TCP port");
+  return {
+    url: `http://127.0.0.1:${address.port}`,
+    close: () => {
+      server.closeAllConnections();
+      return new Promise((resolve) => server.close(resolve));
+    },
+  };
 }
 
 describe("the container", () => {
@@ -36,6 +75,66 @@ describe("the container", () => {
     const me = await browser.get("/api/me");
     expect(me.status).toBe(200);
     expect((await me.json()).user.email).toBe(user.email);
+  });
+});
+
+describe("a container with the Grafana Cloud variables", () => {
+  const containerEnv = inject("containerEnv");
+  const envFlags = (env: Record<string, string>) => Object.entries(env).flatMap(([name, value]) => ["--env", `${name}=${value}`]);
+
+  it("refuses to start with only one of them, naming the missing one", () => {
+    const run = docker("run", "--rm", ...envFlags({ ...containerEnv, OTEL_EXPORTER_OTLP_ENDPOINT: "http://host.docker.internal:9/otlp" }), image);
+
+    expect(run.status).not.toBe(0);
+    expect(run.stdout + run.stderr).toContain("Can't start: Missing environment variable(s): OTEL_EXPORTER_OTLP_HEADERS");
+  });
+
+  it("pushes a finished Job when stopped cleanly, long before the one-minute interval, and exits with the code for SIGTERM", async () => {
+    const grafana = await FakeGrafana.start({ host: "0.0.0.0" });
+    const runpod = await runpodWhereOnlyOneJobIsKnown();
+    const port = await freePort();
+    const env = {
+      ...containerEnv,
+      JOB_FOLLOWER: "on",
+      RUNPOD_API_BASE: fromContainer(runpod.url),
+      OTEL_EXPORTER_OTLP_ENDPOINT: fromContainer(grafana.endpoint),
+      OTEL_EXPORTER_OTLP_HEADERS: `Authorization=${encodeURIComponent(TEST_GRAFANA.authorization)}`,
+    };
+    const run = await dockerWhileTheFakesAnswer(
+      "run", "--detach",
+      "--publish", `127.0.0.1:${port}:3000`,
+      "--add-host", "host.docker.internal:host-gateway",
+      ...envFlags(env),
+      image,
+    );
+    const container = run.stdout.trim();
+    try {
+      const url = `http://127.0.0.1:${port}`;
+      await expect.poll(async () => (await fetch(`${url}/sign-in`).catch(() => null))?.status, { timeout: 30_000 }).toBe(200);
+      const user = await createUser();
+      const browser = new Browser(url);
+      await browser.signIn(user);
+      const created = await browser.post("/api/jobs", { prompt: "a lighthouse" });
+      expect(created.status).toBe(201);
+      const job = await created.json();
+      await expect
+        .poll(async () => (await (await browser.get(`/api/jobs/${job.id}`)).json()).status, { timeout: 30_000 })
+        .toBe("cancelled");
+      expect(grafana.pushes, "nothing is pushed before the first interval ends").toEqual([]);
+
+      const stopping = Date.now();
+      await dockerWhileTheFakesAnswer("stop", "--time", String(DOCKER_KILLS_AFTER_SECONDS), container);
+
+      expect(grafana.counter("jobs.finished", { "user.id": user.id, outcome: "cancelled" })).toBe(1);
+      expect(grafana.refused, "pushes without the right credentials or path").toEqual([]);
+      expect(Date.now() - stopping, "stopped by its own handler, not killed by Docker").toBeLessThan(DOCKER_KILLS_AFTER_SECONDS * 1000);
+      const exit = await dockerWhileTheFakesAnswer("inspect", "--format", "{{.State.ExitCode}}", container);
+      expect(exit.stdout.trim()).toBe("143");
+    } finally {
+      docker("rm", "--force", container);
+      await grafana.close();
+      await runpod.close();
+    }
   });
 });
 
