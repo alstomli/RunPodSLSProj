@@ -5,7 +5,7 @@ The web frontend for the FLUX.1-dev Endpoint: sign in, make Images, keep a Galle
 Users, Image records and PNG files live in Supabase (see `../docs/adr/0001-*.md`); the Supabase
 project's configuration and migrations are in [`../database/`](../database/README.md).
 
-Needs Node 20 or newer and Docker (for the local Supabase stack).
+Needs Node 22.15 or newer (the OpenTelemetry packages that push the metrics require it) and Docker (for the local Supabase stack).
 
 ## Configuration
 
@@ -22,6 +22,14 @@ Nothing is baked in at build time, and the browser never talks to Supabase or Ru
 | `RUNPOD_API_BASE` | Optional. Overrides `https://api.runpod.ai/v2/<endpoint id>` |
 | `USER_LIMIT` | Optional, default `20`. The User limit: the most Jobs one User may have counted in any 24 hours |
 | `SITE_LIMIT` | Optional, default `200`. The Site limit: the most Jobs all Users together may have counted in any 24 hours |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Optional. Grafana Cloud's OTLP endpoint, as the stack's OpenTelemetry tile gives it (it ends in `/otlp`; the app adds `/v1/metrics`) |
+| `OTEL_EXPORTER_OTLP_HEADERS` | Optional. The headers that hold the Grafana Cloud credentials, as the same tile gives them (`Authorization=Basic%20<token>`). A secret |
+| `METRICS_PUSH_INTERVAL_MS` | Optional, default `60000`. How often the metrics are pushed, in milliseconds |
+
+Metrics are on when both `OTEL_EXPORTER_OTLP_*` variables are set and off when neither is: the server then sends
+nothing and behaves as it did before metrics existed. With exactly one set, the server refuses to start and names
+the missing one, as it does for an endpoint that isn't an http or https URL and for a push interval that isn't a
+positive whole number. See [Metrics](#metrics).
 
 A limit that isn't a positive whole number stops the server from starting. A Job counts from the moment it is
 stored, whether it is later cancelled, fails or completes, and even after its Image is deleted; it stops counting
@@ -88,6 +96,8 @@ These differ from, or go beyond, spec #2. They were reviewed and kept; please do
 - **Test seams in the app.** `GET /api/me` exists for the container test (proves the server acts
   as the User). `processPendingJobs({ userId, now })` lets tests step (and clean up) only their own Jobs
   and move the clock; a clean-up test must always pass `userId`, since the stack is shared. `JOB_FOLLOWER=off` turns the follower's timer off.
+  `METRICS_PUSH_INTERVAL_MS` shortens the wait between pushes of the metrics, so a test sees a count a moment after it changes;
+  a deployment leaves it unset.
 - **Uploads come before the saved-once update.** The follower uploads the PNG (`upsert: true`)
   and then marks the row completed only if it is still unfinished. Two copies racing may both
   upload, but to the same path, so there is still one file per Image and one completed row.
@@ -105,11 +115,40 @@ page the newest unfinished Job after a reload. Next's image optimizer is off
 - `proxy.ts` turns away visitors who aren't signed in (401 for `/api/*`, redirect to `/sign-in` for pages)
 - `lib/session.ts` the visitor's Supabase session; the server acts as that User
 - `lib/config.ts` configuration from the environment
-- `test/` Vitest tests, the fake Runpod and test helpers; `test/container/` tests the Docker image; `test/smoke/` is the Playwright browser smoke test
+- `lib/metrics.ts` every metric's name, kind and allowed label values, and the functions the rest of the app records with
+- `test/` Vitest tests, the fake Runpod, the fake Grafana Cloud and test helpers; `test/container/` tests the Docker image; `test/smoke/` is the Playwright browser smoke test
 - `Dockerfile`, `.dockerignore` the container image (published by `../.github/workflows/web.yml`)
 
 The Supabase project (local stack config and migrations) is not in this folder: it is in
 `../database/`, and the `supabase` script in `package.json` points the CLI there.
+
+## Metrics
+
+The app counts what happens to Jobs and pushes the counts to Grafana Cloud over OTLP/HTTP
+(`../docs/adr/0006-*.md`). Nothing else runs on the pod, and there is no metrics route.
+
+| Metric (OTLP name) | In Grafana | Labels |
+|---|---|---|
+| `jobs.finished` | `jobs_finished_total` | `user_id`; `outcome`: `completed`, `failed`, `cancelled` |
+
+- A Job is counted once, when the Job follower marks it finished, by the copy of the app whose update changed the row.
+  A Job that Runpod refuses at submit is not a finished Job.
+- A User appears by id only. No metric carries an email, a prompt, a Job id or an Image id.
+- Each running copy of the app sends its own random instance id (`service.instance.id`, the `instance` label in
+  Grafana) under the service name `runpodslsproj-web` (the `job` label). Counts restart from zero with the server,
+  so dashboard queries use `increase` or `rate` and add across instances.
+- The app pushes once per interval and once more when it is stopped cleanly (SIGTERM or SIGINT), waiting at most
+  5 seconds for that last push. A crash or a killed pod loses up to one interval.
+- A failed push never fails a request or a Job follower run. It is logged as `Metrics: ...`, at most once every 10 minutes.
+- Only `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS` switch metrics on. The tile's
+  `OTEL_EXPORTER_OTLP_PROTOCOL` has no effect: the app always sends JSON over HTTP.
+- `npm run dev:local` and the smoke test remove the two variables from what they pass on, so a developer's shell
+  can't make a local run push to a real stack. The tests push to a fake Grafana Cloud (`test/fake-grafana.ts`).
+
+The image sets `NEXT_MANUAL_SIG_HANDLE=true`, which hands SIGTERM and SIGINT to the app: it makes the last push
+and exits, with the same exit codes as Next (143 and 130). Next's own handler would exit before the push arrived.
+The cost is that requests still in flight at that moment are cut off, where Next would have let them finish; a Job
+cut off before it reached Runpod is marked failed by the Job follower after 2 minutes, as after any other stop.
 
 ## Container image
 
