@@ -113,12 +113,12 @@ The GitHub Actions workflow `../.github/workflows/web.yml` has two main jobs:
 
 - `check`, on every pull request: `npm run check` against a local Supabase stack started in the job.
   A pull request that changes nothing under `web/` skips it, and GitHub counts the skip as passed.
-- `publish`, on every push to `master` that changes `web/`: builds this image and publishes it to
+- `publish`, on every push to `main` that changes `web/`: builds this image and publishes it to
   Docker Hub as `<docker hub user>/runpodslsproj-web`, tagged `latest` and with the commit SHA.
   The user comes from the repository variable `DOCKERHUB_USERNAME` (see [Deploying](#deploying-steps-only-the-owner-can-do)).
 
-`publish` doesn't re-run the tests: `master` takes changes only through pull requests that passed
-`check` and were up to date with `master` (a repository ruleset the owner sets up).
+`publish` doesn't re-run the tests: `main` takes changes only through pull requests that passed
+`check` and were up to date with `main` (a repository ruleset the owner sets up).
 
 ## Deploying (steps only the owner can do)
 
@@ -171,5 +171,5 @@ real email address, password or key in this repository.
    The app is then at `https://<pod id>-3000.proxy.runpod.net`. Sign in with the User from step 3.
    If the pod's logs say `Missing environment variable(s): ...`, add that variable and restart.
 
-Start and stop the pod by hand. A new image is published on every push to `master`; to run it,
+Start and stop the pod by hand. A new image is published on every push to `main`; to run it,
 restart or redeploy the pod so it pulls `latest` again, or set the image to the new SHA tag.
