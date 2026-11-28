@@ -125,7 +125,9 @@ is the container itself. Starting the server also starts the Job follower; there
 The GitHub Actions workflow `../.github/workflows/web.yml` has two main jobs:
 
 - `check`, on every pull request: `npm run check` against a local Supabase stack started in the job.
-  A pull request that changes nothing under `web/` skips it, and GitHub counts the skip as passed.
+  A pull request that changes nothing under `web/`, nor the Worker's handler (`../worker/handler.py`,
+  whose limits `test/worker-limits.test.ts` compares with the form's), nor the workflow skips it,
+  and GitHub counts the skip as passed.
 - `publish`, on every push to `main` that changes `web/`: builds this image and publishes it to
   Docker Hub as `<docker hub user>/runpodslsproj-web`, tagged `latest` and with the commit SHA.
   The user comes from the repository variable `DOCKERHUB_USERNAME` (see [Deploying](#deploying-steps-only-the-owner-can-do)).
