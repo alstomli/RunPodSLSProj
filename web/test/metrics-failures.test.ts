@@ -16,6 +16,8 @@ function completed(seed: number): Reply {
   });
 }
 
+const FOLLOWER_RUNS_FAILED = "follower.runs.failed";
+
 const UNAVAILABLE: Reply = { status: 503, body: { error: "unavailable" } };
 
 let runpod: FakeRunpod;
@@ -64,6 +66,17 @@ async function addedByTheServerProcess(labels: { call: string; status: string },
   await failACall();
   await expect.poll(() => failedCalls(labels), { message: "the second failure arrives" }).toBeGreaterThan(before);
   return failedCalls(labels) - before;
+}
+
+function failedFollowerRuns() {
+  return grafana.counter(FOLLOWER_RUNS_FAILED) ?? 0;
+}
+
+async function failedFollowerRunsPushedSince(time: number) {
+  await expect
+    .poll(() => grafana.reportedAt(FOLLOWER_RUNS_FAILED), { message: "a push made after the given moment" })
+    .toBeGreaterThan(time);
+  return failedFollowerRuns();
 }
 
 function statusRequests() {
@@ -151,5 +164,42 @@ describe("Failed calls to Runpod, as Grafana Cloud receives them", () => {
     const added = await addedByTheServerProcess({ call: "cancel", status: "400" }, cancelAJobRunpodWontCancel);
 
     expect(added, "one refused cancel adds one failed call").toBe(1);
+  });
+});
+
+describe("Job follower runs that failed, as Grafana Cloud receives them", () => {
+  it("a run in which Jobs couldn't be followed adds one, however many Jobs those were", async () => {
+    const { browser, step } = await userWithJob();
+    expect((await browser.post("/api/jobs", { prompt: "a second Job" })).status).toBe(201);
+    const before = failedFollowerRuns();
+    runpod.script({ statuses: [{ status: 500, body: { error: "oops" } }] });
+
+    await step();
+    const afterTheRun = Date.now();
+
+    expect(statusRequests(), "two Jobs, each asked about four times").toBe(8);
+    expect(await failedFollowerRunsPushedSince(afterTheRun)).toBe(before + 1);
+  });
+
+  it("a run that threw adds one", async () => {
+    const before = failedFollowerRuns();
+
+    await expect(processPendingJobs({ userId: "not a User id" })).rejects.toThrow("Couldn't list unfinished Jobs");
+    const afterTheRun = Date.now();
+
+    expect(await failedFollowerRunsPushedSince(afterTheRun)).toBe(before + 1);
+  });
+
+  it("a run that followed every Job adds nothing", async () => {
+    const { user, job, step, finished } = await userWithJob();
+    const before = failedFollowerRuns();
+    runpod.script({ statuses: [completed(job.seed)] });
+
+    await step();
+    const afterTheRun = Date.now();
+
+    await expect.poll(() => finished("completed")).toBe(1);
+    await testProcessPushedSince(afterTheRun, user);
+    expect(failedFollowerRuns()).toBe(before);
   });
 });

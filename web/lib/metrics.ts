@@ -56,6 +56,14 @@ export const METRICS = {
     namesUser: false,
     labels: { call: RUNPOD_CALLS, status: RUNPOD_CALL_STATUSES },
   },
+  followerRunsFailed: {
+    name: "follower.runs.failed",
+    kind: "counter",
+    unit: "",
+    description: "Job follower runs that threw or left a Job unfollowed",
+    namesUser: false,
+    labels: {},
+  },
 } as const satisfies Record<string, MetricDefinition>;
 
 export function recordJobFinished(userId: string, outcome: JobOutcome) {
@@ -65,6 +73,10 @@ export function recordJobFinished(userId: string, outcome: JobOutcome) {
 export function recordRunpodCallFailed(call: RunpodCall, httpStatus: number | undefined) {
   const status = httpStatus === undefined ? RUNPOD_UNREACHABLE : httpStatusLabel(httpStatus);
   record(({ runpodCallsFailed }) => runpodCallsFailed.add(1, { call, status }));
+}
+
+export function recordFollowerRunFailed() {
+  record(({ followerRunsFailed }) => followerRunsFailed.add(1));
 }
 
 function httpStatusLabel(httpStatus: number) {
@@ -95,7 +107,7 @@ export async function stopMetrics(timeLimitMs = LAST_PUSH_TIME_LIMIT_MS) {
   }
 }
 
-type Instruments = { jobsFinished: Counter; runpodCallsFailed: Counter };
+type Instruments = { jobsFinished: Counter; runpodCallsFailed: Counter; followerRunsFailed: Counter };
 
 type Running = { provider: MeterProvider; instruments: Instruments; stopping: boolean; lastLoggedAt: number | undefined };
 
@@ -166,6 +178,7 @@ function instruments(meter: Meter): Instruments {
   return {
     jobsFinished: counter(meter, METRICS.jobsFinished),
     runpodCallsFailed: counter(meter, METRICS.runpodCallsFailed),
+    followerRunsFailed: counter(meter, METRICS.followerRunsFailed),
   };
 }
 

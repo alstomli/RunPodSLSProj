@@ -2,7 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { UNFINISHED_STATUSES } from "./image-view";
 import { IMAGES_BUCKET, IMAGES_TABLE, imageFilePath, type ImageRow } from "./images";
-import { recordJobFinished } from "./metrics";
+import { recordFollowerRunFailed, recordJobFinished } from "./metrics";
 import { deleteExpiredImages, pruneCountedJobs, type RetentionOptions } from "./retention";
 import { serviceClient } from "./service-client";
 import { runpodClient, RunpodError, type Runpod, type RunpodJob, type RunpodStatus } from "./runpod";
@@ -17,6 +17,15 @@ export const NEVER_SENT_AFTER_MS = 2 * 60_000;
 export const NEVER_REACHED_RUNPOD = "The Job never reached Runpod (the server stopped before sending it). Try again.";
 
 export async function processPendingJobs(options: ProcessOptions = {}): Promise<void> {
+  let everyJobFollowed = false;
+  try {
+    everyJobFollowed = await followPendingJobs(options);
+  } finally {
+    if (!everyJobFollowed) recordFollowerRunFailed();
+  }
+}
+
+async function followPendingJobs(options: ProcessOptions): Promise<boolean> {
   const service = serviceClient();
   await failJobsThatNeverReachedRunpod(service, options);
   await deleteExpiredImages(service, options);
@@ -33,13 +42,16 @@ export async function processPendingJobs(options: ProcessOptions = {}): Promise<
   if (error) throw new Error(`Couldn't list unfinished Jobs: ${error.message}`);
 
   const runpod = runpodClient();
+  let everyJobFollowed = true;
   for (const row of rows ?? []) {
     try {
       await followJob(service, runpod, row);
     } catch (error) {
+      everyJobFollowed = false;
       console.error(`Job follower: Image ${row.id} (Runpod Job ${row.runpod_job_id}): ${errorMessage(error)}`);
     }
   }
+  return everyJobFollowed;
 }
 
 async function failJobsThatNeverReachedRunpod(service: SupabaseClient, { userId, now = Date.now() }: ProcessOptions) {
