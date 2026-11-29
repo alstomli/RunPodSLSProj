@@ -99,13 +99,14 @@
       "id": 2,
       "type": "timeseries",
       "title": "Jobs finished over time, by outcome",
+      "description": "Each bar counts the Jobs that finished in its own step and no other, so one Job is one bar of height 1. Over a period the bars add up to the per-User table.",
       "datasource": { "type": "prometheus", "uid": "${datasource}" },
       "gridPos": { "h": 8, "w": 18, "x": 6, "y": 0 },
       "targets": [
         {
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "sum by (outcome) (increase(jobs_finished_total[$__rate_interval]))",
+          "expr": "sum by (outcome) (last_over_time(jobs_finished_total[$__interval]) - (last_over_time(jobs_finished_total[1h] offset $__interval) or last_over_time(jobs_finished_total[$__interval]) * 0))",
           "interval": "1m",
           "legendFormat": "{{outcome}}"
         }
@@ -128,13 +129,14 @@
       "id": 3,
       "type": "timeseries",
       "title": "Failed Jobs, by reason",
+      "description": "Each bar counts the Jobs that failed in its own step and no other, so one Job is one bar of height 1.",
       "datasource": { "type": "prometheus", "uid": "${datasource}" },
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
       "targets": [
         {
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "sum by (reason) (increase(jobs_finished_total{outcome=\"failed\"}[$__rate_interval]))",
+          "expr": "sum by (reason) (last_over_time(jobs_finished_total{outcome=\"failed\"}[$__interval]) - (last_over_time(jobs_finished_total{outcome=\"failed\"}[1h] offset $__interval) or last_over_time(jobs_finished_total{outcome=\"failed\"}[$__interval]) * 0))",
           "interval": "1m",
           "legendFormat": "{{reason}}"
         }
@@ -153,35 +155,35 @@
       "id": 4,
       "type": "timeseries",
       "title": "Wait and run time, median and 95th percentile",
-      "description": "Wait is the time from Runpod accepting a Job until a Worker starts it, a Cold start included. Run time is how long a Worker spent on it. Both are for the whole site.",
+      "description": "Wait is the time from Runpod accepting a Job until a Worker starts it, a Cold start included. Run time is how long a Worker spent on it. Both are for the whole site. Each point covers the Jobs that finished in the hour up to it, so one Job holds a line level for an hour; a point is empty when no Job finished in that hour. Figures are read from buckets, so they are exact only to a bucket's width.",
       "datasource": { "type": "prometheus", "uid": "${datasource}" },
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
       "targets": [
         {
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "histogram_quantile(0.5, sum by (le) (rate(job_wait_seconds_bucket[$__rate_interval])))",
+          "expr": "histogram_quantile(0.5, sum by (le) (last_over_time(job_wait_seconds_bucket[1h]) - (last_over_time(job_wait_seconds_bucket[1h] offset 1h) or last_over_time(job_wait_seconds_bucket[1h]) * 0)))",
           "interval": "1m",
           "legendFormat": "Wait, median"
         },
         {
           "refId": "B",
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(job_wait_seconds_bucket[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le) (last_over_time(job_wait_seconds_bucket[1h]) - (last_over_time(job_wait_seconds_bucket[1h] offset 1h) or last_over_time(job_wait_seconds_bucket[1h]) * 0)))",
           "interval": "1m",
           "legendFormat": "Wait, 95th percentile"
         },
         {
           "refId": "C",
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "histogram_quantile(0.5, sum by (le) (rate(job_run_seconds_bucket[$__rate_interval])))",
+          "expr": "histogram_quantile(0.5, sum by (le) (last_over_time(job_run_seconds_bucket[1h]) - (last_over_time(job_run_seconds_bucket[1h] offset 1h) or last_over_time(job_run_seconds_bucket[1h]) * 0)))",
           "interval": "1m",
           "legendFormat": "Run time, median"
         },
         {
           "refId": "D",
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(job_run_seconds_bucket[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le) (last_over_time(job_run_seconds_bucket[1h]) - (last_over_time(job_run_seconds_bucket[1h] offset 1h) or last_over_time(job_run_seconds_bucket[1h]) * 0)))",
           "interval": "1m",
           "legendFormat": "Run time, 95th percentile"
         }
@@ -196,35 +198,35 @@
       "id": 5,
       "type": "table",
       "title": "Users by id, Jobs in the chosen period",
-      "description": "Jobs per User id in the time range chosen at the top right, busiest first. A User shows by id only; look the email up in the Supabase dashboard. A column is empty for a User with none of that kind.",
+      "description": "Jobs per User id in the time range chosen at the top right, busiest first. A User shows by id only; look the email up in the Supabase dashboard. A column is empty for a User with none of that kind. A User's first Job of each kind counts as 1.",
       "datasource": { "type": "prometheus", "uid": "${datasource}" },
       "gridPos": { "h": 10, "w": 24, "x": 0, "y": 16 },
       "targets": [
         {
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "sum by (user_id) (increase(jobs_finished_total{outcome=\"completed\"}[$__range]))",
+          "expr": "sum by (user_id) (last_over_time(jobs_finished_total{outcome=\"completed\"}[$__range]) - (last_over_time(jobs_finished_total{outcome=\"completed\"}[1h] offset $__range) or last_over_time(jobs_finished_total{outcome=\"completed\"}[$__range]) * 0))",
           "instant": true,
           "format": "table"
         },
         {
           "refId": "B",
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "sum by (user_id) (increase(jobs_finished_total{outcome=\"failed\"}[$__range]))",
+          "expr": "sum by (user_id) (last_over_time(jobs_finished_total{outcome=\"failed\"}[$__range]) - (last_over_time(jobs_finished_total{outcome=\"failed\"}[1h] offset $__range) or last_over_time(jobs_finished_total{outcome=\"failed\"}[$__range]) * 0))",
           "instant": true,
           "format": "table"
         },
         {
           "refId": "C",
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "sum by (user_id) (increase(jobs_finished_total{outcome=\"cancelled\"}[$__range]))",
+          "expr": "sum by (user_id) (last_over_time(jobs_finished_total{outcome=\"cancelled\"}[$__range]) - (last_over_time(jobs_finished_total{outcome=\"cancelled\"}[1h] offset $__range) or last_over_time(jobs_finished_total{outcome=\"cancelled\"}[$__range]) * 0))",
           "instant": true,
           "format": "table"
         },
         {
           "refId": "D",
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "sum by (user_id) (increase(jobs_refused_total[$__range]))",
+          "expr": "sum by (user_id) (last_over_time(jobs_refused_total[$__range]) - (last_over_time(jobs_refused_total[1h] offset $__range) or last_over_time(jobs_refused_total[$__range]) * 0))",
           "instant": true,
           "format": "table"
         }
@@ -265,21 +267,21 @@
       "id": 6,
       "type": "timeseries",
       "title": "Failed calls to Runpod, and failed Job follower runs",
-      "description": "Split by call and by the HTTP status Runpod answered with (unreachable: no answer came). A call counts once, after its retries, when it ended in an error. A follower run counts when it threw or left a Job unfollowed.",
+      "description": "Split by call and by the HTTP status Runpod answered with (unreachable: no answer came). A call counts once, after its retries, when it ended in an error. A follower run counts when it threw or left a Job unfollowed. Each bar counts its own step and no other.",
       "datasource": { "type": "prometheus", "uid": "${datasource}" },
       "gridPos": { "h": 8, "w": 24, "x": 0, "y": 26 },
       "targets": [
         {
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "sum by (call, status) (increase(runpod_calls_failed_total[$__rate_interval]))",
+          "expr": "sum by (call, status) (last_over_time(runpod_calls_failed_total[$__interval]) - (last_over_time(runpod_calls_failed_total[1h] offset $__interval) or last_over_time(runpod_calls_failed_total[$__interval]) * 0))",
           "interval": "1m",
           "legendFormat": "Runpod {{call}} failed: {{status}}"
         },
         {
           "refId": "B",
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "sum(increase(follower_runs_failed_total[$__rate_interval]))",
+          "expr": "sum(last_over_time(follower_runs_failed_total[$__interval]) - (last_over_time(follower_runs_failed_total[1h] offset $__interval) or last_over_time(follower_runs_failed_total[$__interval]) * 0))",
           "interval": "1m",
           "legendFormat": "Job follower run failed"
         }

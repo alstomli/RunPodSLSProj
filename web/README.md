@@ -178,8 +178,9 @@ Prometheus or Grafana for development.
   steps (Jobs that never reached Runpod, expired Images, old Job counts) failed is logged and not counted.
 - A User appears by id only. No metric carries an email, a prompt, a Job id or an Image id.
 - Each running copy of the app sends its own random instance id (`service.instance.id`, the `instance` label in
-  Grafana) under the service name `runpodslsproj-web` (the `job` label). Counts restart from zero with the server,
-  so dashboard queries use `increase` or `rate` and add across instances.
+  Grafana) under the service name `runpodslsproj-web` (the `job` label). Each copy's counts start from zero with
+  the server and never reset, so a dashboard query counts a period as the value at its end minus the value at its
+  start, and adds across instances (see [Monitoring](#monitoring)).
 - The app pushes once per interval and once more when it is stopped cleanly (SIGTERM or SIGINT), waiting at most
   5 seconds for that last push. A crash or a killed pod loses up to one interval.
 - A failed push never fails a request or a Job follower run. It is logged as `Metrics: ...`, at most once every 10 minutes.
@@ -218,10 +219,31 @@ variable at the top that you point at the stack's Prometheus data source, so the
 | Users by id, Jobs in the chosen period | a table of completed, failed, cancelled and refused Jobs per User id, busiest first; the period is the time range at the top right |
 | Failed calls to Runpod, and failed Job follower runs | stacked bars, the calls split by call and by the HTTP status Runpod answered with |
 
-What is measured is listed under [Metrics](#metrics). The queries add counts across copies of the app and use `increase`
-and `rate`, so a restart (which resets a copy's counts to zero) doesn't distort them. Every query over `$__rate_interval`
-has a Min step of 1 minute, the push interval: Grafana then makes the window at least four Min steps long, so it holds
-several pushes rather than one. The Site limit panel takes the maximum across copies of each value.
+What is measured is listed under [Metrics](#metrics). The Site limit panel takes the maximum across copies of each value.
+
+How the panels count. Every copy of the app sends its own random instance id, so each of its series starts from zero
+and never resets; a restart starts new series and the old ones stop. A panel counts a period as each series' last value
+in the period minus its last value before the period, or minus zero for a series born in the period, and adds the series
+up. A User's first Job of each kind counts as 1 that way, although Grafana Cloud adds no zero at a series' start, where
+`increase()` and `rate()` would miss it.
+
+- *Users by id* counts over the time range at the top right (`$__range`).
+- Each bar counts over exactly its own step (`$__interval`: 1 minute, the push interval and the panels' Min step, or
+  longer when Grafana widens it for a long time range). One Job is one bar of height 1, never split across bars, and the
+  bars of *Jobs finished over time* add up to the table's Completed, Failed and Cancelled columns for the same period. Grafana
+  lines the bars up on whole steps, so the first and last bar can reach up to one step past the period's edges.
+- A Job lands in the bar of the first push that carries it. Pushes drift against the steps, so now and then a step
+  holds no push and its Job shows one bar later, beside the next one. After a gap in the pushes, all the Jobs of the
+  gap show in the first bar after it.
+- *Wait and run time* takes the same difference per histogram bucket (`le`), over the hour up to each point, and
+  reads the median and 95th percentile from those buckets. The hour is deliberate: a point covering only its own minute
+  would hold one Job at most times, too thin a sample for a 95th percentile, while an hour holds enough Jobs to mean
+  something and still shows a change within the hour. So one Job holds the lines level for an hour after it finishes,
+  and a point is empty when no Job finished in the hour before it. The figures are exact only to a bucket's width: a
+  single Job with a Wait of 25.2 seconds, in the bucket from 20 to 30, shows a median of 25 and a 95th percentile of 29.5.
+- The value before a period is looked for up to 1 hour back. A copy whose pushes stop for more than an hour and then
+  resume (Grafana Cloud unreachable all that time) has its whole count counted again in the first bar after the gap, and
+  in the table when none of its pushes falls in the hour before the period's start. A shorter gap, or a restart, counts nothing twice.
 **With two copies running different Site limits, the dashboard shows the higher one, but the lower one is what holds
 Jobs back:** each Job is held to the lower of its own copy's limit and the limit of the copy that started last, so
 Jobs can be refused while the panel still shows room. `test/dashboard.test.ts` derives each Prometheus name from `lib/metrics.ts` and fails when the
@@ -384,22 +406,13 @@ follow GitHub issue #51 to check them against the real site.
     from its documented rules. Some of those rules and behaviours are not confirmed by Grafana's documentation. Check
     these panels first and, if one is empty or wrong, find the real name in *Explore* (type `job_` or `jobs_` in the
     metric browser) and correct the dashboard file in a pull request:
-    - **First, whether a new count's first Job is counted.** A counter series is born with its first Job, so its first
-      pushed value is already 1, and `increase()` sees no change unless Grafana Cloud adds a zero at the series' start
-      time (not documented either way). The counters without labels (`follower.runs.failed`) are pushed at 0 from the
-      start, so they are safe; a count by User can't be, since the app can't know a User before their first Job.
-      To tell: sign up as a new User, make exactly one Job, wait until it completes and two minutes more, and look at
-      *Users by id* with the time range set to the last hour. **1 under Completed means it works; an empty cell or 0
-      means each User's first Job of each kind is lost** (and *Jobs finished over time* undercounts the same way).
-      The ways out, in order of preference: change the queries to count a series born in the period from zero, as in
-      `sum by (user_id) (jobs_finished_total - (jobs_finished_total offset $__range or jobs_finished_total * 0))`, which a restart inside the period throws off
-      as `increase()` would not; or have the
-      app push a User's `completed` and `cancelled` series at 0 when it stores the User's first Job (failure reasons and
-      refusals would still lose their first count); or send delta counts instead of running totals, which changes how
-      every query reads the metrics.
+    - **First, that one Job counts once.** Make exactly one Job, wait until it finishes and two minutes more, and set the
+      time range to the last hour: *Jobs finished over time* should show one bar of height 1, and *Users by id* a 1 in
+      the matching column (see [Monitoring](#monitoring) for how the panels count).
     - *Wait and run time*: the `_seconds` suffix on `job_wait_seconds_*` and `job_run_seconds_*` (Grafana's page states the suffix
       rule but lists only the unit `By`; `s` becoming `seconds` rests on OpenTelemetry's table), and that a histogram arrives as the
       ordinary `_bucket`, `_sum` and `_count` series with an `le` label (Grafana documents only exponential histograms, which the app doesn't send).
+      After a pod restart, the first Job should show its Wait and run time here within two minutes.
     - *Users by id*: the table joins four queries on `user_id`, so a User with no Job of one kind shows an empty cell, and the
       *All Jobs* column that sorts the table sums the cells that have a number. Check the order is busiest first.
     - Every panel: the metrics also carry `job`, `instance`, `service_name`, `service_instance_id` and possibly
