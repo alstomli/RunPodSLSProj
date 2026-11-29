@@ -130,6 +130,7 @@ The app counts what happens to Jobs and pushes the counts to Grafana Cloud over 
 | Metric (OTLP name) | In Grafana | Labels |
 |---|---|---|
 | `jobs.finished` | `jobs_finished_total` | `user_id`; `outcome`: `completed`, `failed`, `cancelled` |
+| `jobs.refused` | `jobs_refused_total` | `user_id`; `limit`: `user`, `site` |
 | `site.jobs.counted` | `site_jobs_counted` | none |
 | `site.limit` | `site_limit` | none |
 
@@ -140,6 +141,8 @@ The app counts what happens to Jobs and pushes the counts to Grafana Cloud over 
   that push goes out without `site.jobs.counted`; a failed read is logged like a failed push.
 - A Job is counted once, when the Job follower marks it finished, by the copy of the app whose update changed the row.
   A Job that Runpod refuses at submit is not a finished Job.
+- A Job turned away by the User limit or the Site limit is counted as refused where the Jobs route answers 429,
+  and is not a finished Job.
 - A User appears by id only. No metric carries an email, a prompt, a Job id or an Image id.
 - Each running copy of the app sends its own random instance id (`service.instance.id`, the `instance` label in
   Grafana) under the service name `runpodslsproj-web` (the `job` label). Counts restart from zero with the server,

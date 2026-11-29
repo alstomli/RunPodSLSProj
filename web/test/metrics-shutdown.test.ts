@@ -22,12 +22,13 @@ describe("a clean shutdown", () => {
     await stopMetrics();
 
     expect(finished(), "pushed by the time the stop returns, without waiting for the interval").toBe(1);
-    const pushesFromThisProcess = () => grafana.pushes.filter((push) => push.metrics.includes("jobs.finished")).length;
-    const pushesAtStop = pushesFromThisProcess();
+    const thisCopy = grafana.pushes.find((push) => push.text.includes(userId))?.instanceId;
+    const pushesFromThisCopy = () => grafana.pushes.filter((push) => push.instanceId === thisCopy).length;
+    const pushesAtStop = pushesFromThisCopy();
     expect(() => recordJobFinished(userId, "completed")).not.toThrow();
     await stopMetrics();
     await new Promise((resolve) => setTimeout(resolve, 1000));
-    expect(pushesFromThisProcess(), "no push after the stop; the test server goes on pushing its gauges").toBe(pushesAtStop);
+    expect(pushesFromThisCopy(), "no push after the stop; the test server is another copy and goes on pushing").toBe(pushesAtStop);
     expect(finished()).toBe(1);
   });
 });
