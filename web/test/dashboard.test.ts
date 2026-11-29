@@ -35,25 +35,33 @@ function countOver(selector: string, window: string) {
   return `last_over_time(${selector}[${window}]) - (last_over_time(${selector}[${LONGEST_PUSH_GAP}] offset ${window}) or last_over_time(${selector}[${window}]) * 0)`;
 }
 
-function compact(expr: string) {
+function withoutWhitespace(expr: string) {
   return expr.replace(/\s/g, "");
 }
 
 const WAIT_AND_RUN_TIME_WINDOW = "1h";
 
+function isCounter(series: string) {
+  return series.endsWith("_total");
+}
+
+function isHistogram(series: string) {
+  return /_(bucket|sum|count)$/.test(series);
+}
+
 function isCumulative(series: string) {
-  return /_(total|bucket|sum|count)$/.test(series);
+  return isCounter(series) || isHistogram(series);
 }
 
 function countWindow(target: Target) {
   if (target.instant) return "$__range";
-  return /_(bucket|sum|count)\b/.test(target.expr ?? "") ? WAIT_AND_RUN_TIME_WINDOW : "$__interval";
+  return parseQuery(target.expr ?? "").names.some(isHistogram) ? WAIT_AND_RUN_TIME_WINDOW : "$__interval";
 }
 
-function seriesCountedOtherwise(expr: string, window: string): string[] {
-  let rest = compact(expr);
+function seriesNotCountedEndMinusStart(expr: string, window: string): string[] {
+  let rest = withoutWhitespace(expr);
   const selectors = new Set([...rest.matchAll(/([a-zA-Z_:][a-zA-Z0-9_:]*)(\{[^}]*\})?/g)].filter((match) => isCumulative(match[1])).map((match) => match[0]));
-  for (const selector of selectors) rest = rest.split(compact(countOver(selector, window))).join("");
+  for (const selector of selectors) rest = rest.split(withoutWhitespace(countOver(selector, window))).join("");
   return [...new Set([...rest.matchAll(/[a-zA-Z_:][a-zA-Z0-9_:]*/g)].map((match) => match[0]).filter(isCumulative))];
 }
 
@@ -138,7 +146,7 @@ function problemsWith(dashboard: Dashboard): string[] {
         for (const label of allowedLabels(definition, name)) allowed.add(label);
         for (const [label, list] of labelValues(definition)) values.set(label, list);
       }
-      for (const series of seriesCountedOtherwise(target.expr ?? "", countWindow(target))) {
+      for (const series of seriesNotCountedEndMinusStart(target.expr ?? "", countWindow(target))) {
         problems.push(`panel "${title}" counts ${series} other than as its value at the end of ${countWindow(target)} minus its value at the start`);
       }
       for (const label of labels) {
@@ -236,7 +244,7 @@ describe("the Owner's dashboard", () => {
   });
 
   it("counts each bar over exactly its own step, with a Min step of the push interval, so one event lands in one bar", () => {
-    const bars = (load().panels ?? []).filter((panel) => panel.type === "timeseries" && (panel.targets ?? []).some((target) => parseQuery(target.expr ?? "").names.some((name) => name.endsWith("_total"))));
+    const bars = (load().panels ?? []).filter((panel) => panel.type === "timeseries" && (panel.targets ?? []).some((target) => parseQuery(target.expr ?? "").names.some(isCounter)));
     expect(bars.map((panel) => panel.title)).toEqual(["Jobs finished over time, by outcome", "Failed Jobs, by reason", "Failed calls to Runpod, and failed Job follower runs"]);
     for (const target of bars.flatMap((panel) => panel.targets ?? [])) {
       expect(target.instant, `${target.expr} is a range query`).toBeFalsy();
@@ -252,9 +260,9 @@ describe("the Owner's dashboard", () => {
 
   it("takes the median and 95th percentile of Wait and of run time over the Jobs finished in the hour up to each point", () => {
     const panel = load().panels?.find((each) => /\bWait\b/.test(each.title ?? ""));
-    const quantiles = (panel?.targets ?? []).map((target) => compact(target.expr ?? ""));
+    const quantiles = (panel?.targets ?? []).map((target) => withoutWhitespace(target.expr ?? ""));
     const expected = [METRICS.jobWait, METRICS.jobRun].flatMap((definition) =>
-      ["0.5", "0.95"].map((quantile) => compact(`histogram_quantile(${quantile}, sum by (le) (${countOver(seriesNames(definition)[0], WAIT_AND_RUN_TIME_WINDOW)}))`)),
+      ["0.5", "0.95"].map((quantile) => withoutWhitespace(`histogram_quantile(${quantile}, sum by (le) (${countOver(seriesNames(definition)[0], WAIT_AND_RUN_TIME_WINDOW)}))`)),
     );
     expect(quantiles).toEqual(expected);
   });

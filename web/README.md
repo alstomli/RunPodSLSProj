@@ -232,6 +232,9 @@ up. A User's first Job of each kind counts as 1 that way, although Grafana Cloud
   longer when Grafana widens it for a long time range). One Job is one bar of height 1, never split across bars, and the
   bars of *Jobs finished over time* add up to the table's Completed, Failed and Cancelled columns for the same period. Grafana
   lines the bars up on whole steps, so the first and last bar can reach up to one step past the period's edges.
+- A Job lands in the bar of the first push that carries it. Pushes drift against the steps, so now and then a step
+  holds no push and its Job shows one bar later, beside the next one. After a gap in the pushes, all the Jobs of the
+  gap show in the first bar after it.
 - *Wait and run time* takes the same difference per histogram bucket (`le`), over the hour up to each point, and
   reads the median and 95th percentile from those buckets. The hour is deliberate: a point covering only its own minute
   would hold one Job at most times, too thin a sample for a 95th percentile, while an hour holds enough Jobs to mean
@@ -240,7 +243,7 @@ up. A User's first Job of each kind counts as 1 that way, although Grafana Cloud
   single Job with a Wait of 25.2 seconds, in the bucket from 20 to 30, shows a median of 25 and a 95th percentile of 29.5.
 - The value before a period is looked for up to 1 hour back. A copy whose pushes stop for more than an hour and then
   resume (Grafana Cloud unreachable all that time) has its whole count counted again in the first bar after the gap, and
-  in the table when the gap spans the period's start. A shorter gap, or a restart, counts nothing twice.
+  in the table when none of its pushes falls in the hour before the period's start. A shorter gap, or a restart, counts nothing twice.
 **With two copies running different Site limits, the dashboard shows the higher one, but the lower one is what holds
 Jobs back:** each Job is held to the lower of its own copy's limit and the limit of the copy that started last, so
 Jobs can be refused while the panel still shows room. `test/dashboard.test.ts` derives each Prometheus name from `lib/metrics.ts` and fails when the
@@ -408,6 +411,7 @@ follow GitHub issue #51 to check them against the real site.
     - *Wait and run time*: the `_seconds` suffix on `job_wait_seconds_*` and `job_run_seconds_*` (Grafana's page states the suffix
       rule but lists only the unit `By`; `s` becoming `seconds` rests on OpenTelemetry's table), and that a histogram arrives as the
       ordinary `_bucket`, `_sum` and `_count` series with an `le` label (Grafana documents only exponential histograms, which the app doesn't send).
+      After a pod restart, the first Job should show its Wait and run time here within two minutes.
     - *Users by id*: the table joins four queries on `user_id`, so a User with no Job of one kind shows an empty cell, and the
       *All Jobs* column that sorts the table sums the cells that have a number. Check the order is busiest first.
     - Every panel: the metrics also carry `job`, `instance`, `service_name`, `service_instance_id` and possibly
