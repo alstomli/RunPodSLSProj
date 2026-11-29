@@ -167,6 +167,11 @@ export class FakeGrafana {
     return times.length ? Math.min(...times) : undefined;
   }
 
+  labelNames(metric: string): string[] | undefined {
+    const points = [...this.latest.values()].filter((point) => point.metric === metric);
+    return points.length ? [...new Set(points.flatMap((point) => Object.keys(point.labels)))].sort() : undefined;
+  }
+
   close(): Promise<void> {
     this.server.closeAllConnections();
     return new Promise((resolve) => this.server.close(() => resolve()));
