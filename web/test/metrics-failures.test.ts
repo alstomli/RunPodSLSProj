@@ -54,4 +54,16 @@ describe("Failed calls to Runpod, as Grafana Cloud receives them", () => {
     await expect.poll(() => failedCalls({ call: "status", status: "503" })).toBe(before + 1);
     expect(failedCalls(), "counted under one call and one status only").toBe(beforeUnderAnyLabels + 1);
   });
+
+  it("a dropped connection is counted with the fixed word for a Runpod that couldn't be reached", async () => {
+    const { step } = await userWithJob();
+    const before = failedCalls({ call: "status", status: "unreachable" });
+    const beforeUnderAnyLabels = failedCalls();
+    runpod.script({ statuses: ["drop"] });
+
+    await step();
+
+    await expect.poll(() => failedCalls({ call: "status", status: "unreachable" })).toBe(before + 1);
+    expect(failedCalls(), "counted under one call and one status only").toBe(beforeUnderAnyLabels + 1);
+  });
 });

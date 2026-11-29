@@ -24,9 +24,11 @@ export type RunpodCall = (typeof RUNPOD_CALLS)[number];
 
 const HTTP_STATUSES = Array.from({ length: 500 }, (_, index) => String(100 + index));
 
+export const RUNPOD_UNREACHABLE = "unreachable";
+
 export const RUNPOD_STATUS_OUTSIDE_HTTP = "other";
 
-export const RUNPOD_CALL_STATUSES: readonly string[] = [...HTTP_STATUSES, RUNPOD_STATUS_OUTSIDE_HTTP];
+export const RUNPOD_CALL_STATUSES: readonly string[] = [...HTTP_STATUSES, RUNPOD_UNREACHABLE, RUNPOD_STATUS_OUTSIDE_HTTP];
 
 type MetricDefinition = {
   name: string;
@@ -60,10 +62,14 @@ export function recordJobFinished(userId: string, outcome: JobOutcome) {
   record(({ jobsFinished }) => jobsFinished.add(1, { [USER_ID_LABEL]: userId, outcome }));
 }
 
-export function recordRunpodCallFailed(call: RunpodCall, httpStatus: number) {
-  const sent = String(httpStatus);
-  const status = RUNPOD_CALL_STATUSES.includes(sent) ? sent : RUNPOD_STATUS_OUTSIDE_HTTP;
+export function recordRunpodCallFailed(call: RunpodCall, httpStatus: number | undefined) {
+  const status = httpStatus === undefined ? RUNPOD_UNREACHABLE : httpStatusLabel(httpStatus);
   record(({ runpodCallsFailed }) => runpodCallsFailed.add(1, { call, status }));
+}
+
+function httpStatusLabel(httpStatus: number) {
+  const sent = String(httpStatus);
+  return HTTP_STATUSES.includes(sent) ? sent : RUNPOD_STATUS_OUTSIDE_HTTP;
 }
 
 export function startMetrics() {

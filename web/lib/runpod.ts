@@ -58,7 +58,7 @@ export function runpodClient(
           (safeToRepeat ? retryable(status) : status === 429) &&
           attempt < retryDelaysMs.length;
         if (!again) {
-          if (status !== undefined) recordRunpodCallFailed(name, status);
+          recordRunpodCallFailed(name, status);
           throw error;
         }
         await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt]));
