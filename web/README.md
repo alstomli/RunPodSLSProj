@@ -210,16 +210,20 @@ variable at the top that you point at the stack's Prometheus data source, so the
 
 | Panel | Shows |
 |---|---|
-| Jobs counted against the Site limit, last 24 hours | a gauge: the Jobs counted in the last 24 hours as a share of the Site limit (orange from 80%, red at 100%) |
+| Jobs counted against the Site limit, last 24 hours | three numbers: the Jobs counted in the last 24 hours, the Site limit, and the first as a share of the second (orange from 80%, red at 100%) |
 | Jobs finished over time, by outcome | stacked bars: completed, failed, cancelled |
 | Failed Jobs, by reason | stacked bars, one colour per `reason` |
 | Wait and run time, median and 95th percentile | four lines, for the whole site |
-| Users by id, Jobs in the chosen period | a table of finished, failed, cancelled and refused Jobs per User id, busiest first; the period is the time range at the top right |
-| Failed calls to Runpod, and failed Job follower runs | stacked bars |
+| Users by id, Jobs in the chosen period | a table of completed, failed, cancelled and refused Jobs per User id, busiest first; the period is the time range at the top right |
+| Failed calls to Runpod, and failed Job follower runs | stacked bars, the calls split by call and by the HTTP status Runpod answered with |
 
 What is measured is listed under [Metrics](#metrics). The queries add counts across copies of the app and use `increase`
-and `rate`, so a restart (which resets a copy's counts to zero) doesn't distort them; the Site limit gauge takes the maximum of the two
-Site limit values. `test/dashboard.test.ts` derives each Prometheus name from `lib/metrics.ts` and fails when the
+and `rate`, so a restart (which resets a copy's counts to zero) doesn't distort them. Every query over `$__rate_interval`
+has a Min step of 1 minute, the push interval: Grafana then makes the window at least four Min steps long, so it holds
+several pushes rather than one. The Site limit panel takes the maximum across copies of each value.
+**With two copies running different Site limits, the dashboard shows the higher one, but the lower one is what holds
+Jobs back:** each Job is held to the lower of its own copy's limit and the limit of the copy that started last, so
+Jobs can be refused while the panel still shows room. `test/dashboard.test.ts` derives each Prometheus name from `lib/metrics.ts` and fails when the
 dashboard queries a name or label the app doesn't emit, or leaves a metric out, so a new or renamed metric needs the
 dashboard changed with it.
 

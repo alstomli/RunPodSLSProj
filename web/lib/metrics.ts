@@ -43,7 +43,7 @@ export const RUNPOD_STATUS_OUTSIDE_HTTP = "other";
 
 export const RUNPOD_CALL_STATUSES: readonly string[] = [...HTTP_STATUSES, RUNPOD_UNREACHABLE, RUNPOD_STATUS_OUTSIDE_HTTP];
 
-type MetricDefinition = {
+export type MetricDefinition = {
   name: string;
   kind: "counter" | "gauge" | "histogram";
   unit: string;

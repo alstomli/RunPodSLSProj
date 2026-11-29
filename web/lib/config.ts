@@ -18,7 +18,7 @@ export type MetricsConfig = { pushIntervalMs: number };
 
 export const GRAFANA_CLOUD_VARIABLES = ["OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_HEADERS"] as const;
 
-const ONE_MINUTE_MS = 60_000;
+export const DEFAULT_PUSH_INTERVAL_MS = 60_000;
 
 const REQUIRED = [
   "SUPABASE_URL",
@@ -53,7 +53,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
 }
 
 function metricsConfig(env: Record<string, string | undefined>): MetricsConfig | null {
-  const pushIntervalMs = positiveWholeNumber(env, "METRICS_PUSH_INTERVAL_MS", ONE_MINUTE_MS);
+  const pushIntervalMs = positiveWholeNumber(env, "METRICS_PUSH_INTERVAL_MS", DEFAULT_PUSH_INTERVAL_MS);
   const missing = GRAFANA_CLOUD_VARIABLES.filter((name) => !env[name]?.trim());
   if (missing.length === GRAFANA_CLOUD_VARIABLES.length) return null;
   if (missing.length) throw new Error(`Missing environment variable(s): ${missing.join(", ")}`);

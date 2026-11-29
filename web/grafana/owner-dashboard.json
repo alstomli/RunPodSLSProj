@@ -31,14 +31,28 @@
   "panels": [
     {
       "id": 1,
-      "type": "gauge",
+      "type": "stat",
       "title": "Jobs counted against the Site limit, last 24 hours",
-      "description": "Jobs counted in the last 24 hours as a share of the Site limit. Both numbers are read by every copy of the app, so the maximum across copies is used.",
+      "description": "The Jobs counted in the last 24 hours, the Site limit, and the first as a share of the second (orange from 80%, red at 100%). Both numbers are read by every copy of the app, so the maximum across copies is used.",
       "datasource": { "type": "prometheus", "uid": "${datasource}" },
       "gridPos": { "h": 8, "w": 6, "x": 0, "y": 0 },
       "targets": [
         {
           "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "max(site_jobs_counted)",
+          "instant": true,
+          "legendFormat": "Jobs counted"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "max(site_limit)",
+          "instant": true,
+          "legendFormat": "Site limit"
+        },
+        {
+          "refId": "C",
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
           "expr": "100 * max(site_jobs_counted) / max(site_limit)",
           "instant": true,
@@ -47,21 +61,39 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "percent",
-          "min": 0,
-          "max": 100,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              { "color": "green", "value": null },
-              { "color": "orange", "value": 80 },
-              { "color": "red", "value": 100 }
+          "unit": "short",
+          "decimals": 0,
+          "color": { "mode": "fixed", "fixedColor": "text" }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byFrameRefID", "options": "C" },
+            "properties": [
+              { "id": "unit", "value": "percent" },
+              { "id": "color", "value": { "mode": "thresholds" } },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    { "color": "green", "value": null },
+                    { "color": "orange", "value": 80 },
+                    { "color": "red", "value": 100 }
+                  ]
+                }
+              }
             ]
           }
-        },
-        "overrides": []
+        ]
       },
-      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "showThresholdLabels": false, "showThresholdMarkers": true }
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "vertical",
+        "justifyMode": "auto"
+      }
     },
     {
       "id": 2,
@@ -74,6 +106,7 @@
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
           "expr": "sum by (outcome) (increase(jobs_finished_total[$__rate_interval]))",
+          "interval": "1m",
           "legendFormat": "{{outcome}}"
         }
       ],
@@ -102,6 +135,7 @@
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
           "expr": "sum by (reason) (increase(jobs_finished_total{outcome=\"failed\"}[$__rate_interval]))",
+          "interval": "1m",
           "legendFormat": "{{reason}}"
         }
       ],
@@ -127,24 +161,28 @@
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
           "expr": "histogram_quantile(0.5, sum by (le) (rate(job_wait_seconds_bucket[$__rate_interval])))",
+          "interval": "1m",
           "legendFormat": "Wait, median"
         },
         {
           "refId": "B",
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
           "expr": "histogram_quantile(0.95, sum by (le) (rate(job_wait_seconds_bucket[$__rate_interval])))",
+          "interval": "1m",
           "legendFormat": "Wait, 95th percentile"
         },
         {
           "refId": "C",
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
           "expr": "histogram_quantile(0.5, sum by (le) (rate(job_run_seconds_bucket[$__rate_interval])))",
+          "interval": "1m",
           "legendFormat": "Run time, median"
         },
         {
           "refId": "D",
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
           "expr": "histogram_quantile(0.95, sum by (le) (rate(job_run_seconds_bucket[$__rate_interval])))",
+          "interval": "1m",
           "legendFormat": "Run time, 95th percentile"
         }
       ],
@@ -199,7 +237,7 @@
             "excludeByName": { "Time": true, "Time 1": true, "Time 2": true, "Time 3": true, "Time 4": true },
             "renameByName": {
               "user_id": "User id",
-              "Value #A": "Finished",
+              "Value #A": "Completed",
               "Value #B": "Failed",
               "Value #C": "Cancelled",
               "Value #D": "Refused"
@@ -211,7 +249,7 @@
           "options": {
             "mode": "reduceRow",
             "alias": "All Jobs",
-            "reduce": { "reducer": "sum", "include": ["Finished", "Failed", "Cancelled", "Refused"] },
+            "reduce": { "reducer": "sum", "include": ["Completed", "Failed", "Cancelled", "Refused"] },
             "replaceFields": false
           }
         },
@@ -227,20 +265,22 @@
       "id": 6,
       "type": "timeseries",
       "title": "Failed calls to Runpod, and failed Job follower runs",
-      "description": "A call counts once, after its retries, when it ended in an error. A follower run counts when it threw or left a Job unfollowed.",
+      "description": "Split by call and by the HTTP status Runpod answered with (unreachable: no answer came). A call counts once, after its retries, when it ended in an error. A follower run counts when it threw or left a Job unfollowed.",
       "datasource": { "type": "prometheus", "uid": "${datasource}" },
       "gridPos": { "h": 8, "w": 24, "x": 0, "y": 26 },
       "targets": [
         {
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "sum by (call) (increase(runpod_calls_failed_total[$__rate_interval]))",
-          "legendFormat": "Runpod call failed: {{call}}"
+          "expr": "sum by (call, status) (increase(runpod_calls_failed_total[$__rate_interval]))",
+          "interval": "1m",
+          "legendFormat": "Runpod {{call}} failed: {{status}}"
         },
         {
           "refId": "B",
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
           "expr": "sum(increase(follower_runs_failed_total[$__rate_interval]))",
+          "interval": "1m",
           "legendFormat": "Job follower run failed"
         }
       ],

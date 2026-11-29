@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { METRICS, USER_ID_LABEL } from "@/lib/metrics";
+import { DEFAULT_PUSH_INTERVAL_MS } from "@/lib/config";
+import { METRICS, USER_ID_LABEL, type MetricDefinition as Definition } from "@/lib/metrics";
 
 const DASHBOARD_FILE = path.resolve(__dirname, "..", "grafana", "owner-dashboard.json");
 
@@ -10,8 +11,6 @@ const MIN_SCHEMA_VERSION = 39;
 const PROMETHEUS_KEYWORDS = new Set(["by", "without", "on", "ignoring", "group_left", "group_right", "bool", "offset", "and", "or", "unless"]);
 
 const LABELS_ON_EVERY_SERIES = ["job", "instance", "service_name", "service_instance_id"];
-
-type Definition = { name: string; kind: string; unit: string; namesUser: boolean; labels: Record<string, readonly string[]> };
 
 type Dashboard = {
   id?: unknown;
@@ -24,8 +23,11 @@ type Panel = {
   title?: string;
   type?: string;
   datasource?: { type?: string; uid?: string };
-  targets?: { expr?: string; datasource?: { type?: string; uid?: string } }[];
+  targets?: Target[];
+  transformations?: { id?: string; options?: { renameByName?: Record<string, string> } }[];
 };
+
+type Target = { refId?: string; expr?: string; interval?: string; datasource?: { type?: string; uid?: string } };
 
 function prometheusName(otlpName: string) {
   return otlpName.replace(/[.-]/g, "_");
@@ -130,6 +132,17 @@ function load(): Dashboard {
   return JSON.parse(fs.readFileSync(DASHBOARD_FILE, "utf8"));
 }
 
+function targets(): Target[] {
+  return (load().panels ?? []).flatMap((panel) => panel.targets ?? []);
+}
+
+const GRAFANA_DURATION_UNITS_MS: Record<string, number> = { s: 1000, m: 60_000, h: 3_600_000 };
+
+function durationMs(duration: string | undefined) {
+  const match = duration?.match(/^(\d+)([smh])$/);
+  return match ? Number(match[1]) * GRAFANA_DURATION_UNITS_MS[match[2]] : undefined;
+}
+
 function withFirstQueryEdited(edit: (expr: string) => string) {
   const dashboard = load();
   const target = dashboard.panels?.flatMap((panel) => panel.targets ?? []).find((query) => query.expr);
@@ -166,6 +179,37 @@ describe("the Owner's dashboard", () => {
         "site_limit",
       ].sort(),
     );
+  });
+
+  it("shows the Jobs counted and the Site limit as numbers, not only as a share", () => {
+    const exprs = targets().map((target) => target.expr?.replace(/\s/g, ""));
+    expect(exprs, "the Jobs counted on their own").toContain("max(site_jobs_counted)");
+    expect(exprs, "the Site limit on its own").toContain("max(site_limit)");
+  });
+
+  it("splits the failed calls to Runpod by call and by HTTP status", () => {
+    const failedCalls = targets().filter((target) => target.expr?.includes(seriesNames(METRICS.runpodCallsFailed)[0]));
+    expect(failedCalls).not.toHaveLength(0);
+    for (const target of failedCalls) expect([...parseQuery(target.expr ?? "").labels].sort()).toEqual(["call", "status"]);
+  });
+
+  it("titles each column of the per-User table for the Jobs it holds", () => {
+    const table = load().panels?.find((panel) => panel.type === "table");
+    const titles = Object.assign({}, ...(table?.transformations ?? []).map((step) => step.options?.renameByName ?? {}));
+    const columns = (table?.targets ?? []).map((target) => {
+      const { names, matchers } = parseQuery(target.expr ?? "");
+      const outcome = matchers.find((matcher) => matcher.label === "outcome")?.value;
+      return { title: titles[`Value #${target.refId}`], holds: outcome ?? (names.includes("jobs_refused_total") ? "refused" : names.join()) };
+    });
+    expect(columns.map(({ title }) => String(title).toLowerCase())).toEqual(columns.map(({ holds }) => holds));
+  });
+
+  it("gives every query over $__rate_interval a Min step of the push interval, so its window holds several pushes", () => {
+    const overRateInterval = targets().filter((target) => target.expr?.includes("$__rate_interval"));
+    expect(overRateInterval).not.toHaveLength(0);
+    for (const target of overRateInterval) {
+      expect(durationMs(target.interval), `Min step of ${target.expr}`).toBe(DEFAULT_PUSH_INTERVAL_MS);
+    }
   });
 
   it("fails on a metric name the app doesn't emit", () => {
