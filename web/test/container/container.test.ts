@@ -89,17 +89,8 @@ describe("a container with the Grafana Cloud variables", () => {
     expect(run.stdout + run.stderr).toContain("Can't start: Missing environment variable(s): OTEL_EXPORTER_OTLP_HEADERS");
   });
 
-  it("pushes a finished Job when stopped cleanly, long before the one-minute interval, and exits with the code for SIGTERM", async () => {
-    const grafana = await FakeGrafana.start({ host: "0.0.0.0" });
-    const runpod = await runpodWhereOnlyOneJobIsKnown();
+  async function startContainer(env: Record<string, string>) {
     const port = await freePort();
-    const env = {
-      ...containerEnv,
-      JOB_FOLLOWER: "on",
-      RUNPOD_API_BASE: fromContainer(runpod.url),
-      OTEL_EXPORTER_OTLP_ENDPOINT: fromContainer(grafana.endpoint),
-      OTEL_EXPORTER_OTLP_HEADERS: `Authorization=${encodeURIComponent(TEST_GRAFANA.authorization)}`,
-    };
     const run = await dockerWhileTheFakesAnswer(
       "run", "--detach",
       "--publish", `127.0.0.1:${port}:3000`,
@@ -108,30 +99,59 @@ describe("a container with the Grafana Cloud variables", () => {
       image,
     );
     const container = run.stdout.trim();
+    const url = `http://127.0.0.1:${port}`;
     try {
-      const url = `http://127.0.0.1:${port}`;
       await expect.poll(async () => (await fetch(`${url}/sign-in`).catch(() => null))?.status, { timeout: 30_000 }).toBe(200);
+    } catch (error) {
+      docker("rm", "--force", container);
+      throw error;
+    }
+    return { container, url };
+  }
+
+  it("pushes a finished Job when stopped cleanly, long before the one-minute interval, and exits with the code for SIGTERM", async () => {
+    const grafana = await FakeGrafana.start({ host: "0.0.0.0" });
+    const runpod = await runpodWhereOnlyOneJobIsKnown();
+    const containers: string[] = [];
+    try {
+      const withThisRunpod = { ...containerEnv, RUNPOD_API_BASE: fromContainer(runpod.url) };
+      const sender = await startContainer({ ...withThisRunpod, JOB_FOLLOWER: "off" });
+      containers.push(sender.container);
       const user = await createUser();
-      const browser = new Browser(url);
-      await browser.signIn(user);
-      const created = await browser.post("/api/jobs", { prompt: "a lighthouse" });
+      const sending = new Browser(sender.url);
+      await sending.signIn(user);
+      const created = await sending.post("/api/jobs", { prompt: "a lighthouse" });
       expect(created.status).toBe(201);
       const job = await created.json();
+      docker("rm", "--force", sender.container);
+
+      const follower = await startContainer({
+        ...withThisRunpod,
+        JOB_FOLLOWER: "on",
+        OTEL_EXPORTER_OTLP_ENDPOINT: fromContainer(grafana.endpoint),
+        OTEL_EXPORTER_OTLP_HEADERS: `Authorization=${encodeURIComponent(TEST_GRAFANA.authorization)}`,
+      });
+      containers.push(follower.container);
+      const browser = new Browser(follower.url);
+      await browser.signIn(user);
       await expect
-        .poll(async () => (await (await browser.get(`/api/jobs/${job.id}`)).json()).status, { timeout: 30_000 })
+        .poll(async () => (await (await browser.get(`/api/jobs/${job.id}`)).json()).status, {
+          timeout: 30_000,
+          message: "the follower's first run takes the newest Jobs first, so other runs' leftover Jobs don't hold this one up",
+        })
         .toBe("cancelled");
       expect(grafana.pushes, "nothing is pushed before the first interval ends").toEqual([]);
 
       const stopping = Date.now();
-      await dockerWhileTheFakesAnswer("stop", "--time", String(DOCKER_KILLS_AFTER_SECONDS), container);
+      await dockerWhileTheFakesAnswer("stop", "--time", String(DOCKER_KILLS_AFTER_SECONDS), follower.container);
 
       expect(grafana.counter("jobs.finished", { "user.id": user.id, outcome: "cancelled" })).toBe(1);
       expect(grafana.refused, "pushes without the right credentials or path").toEqual([]);
       expect(Date.now() - stopping, "stopped by its own handler, not killed by Docker").toBeLessThan(DOCKER_KILLS_AFTER_SECONDS * 1000);
-      const exit = await dockerWhileTheFakesAnswer("inspect", "--format", "{{.State.ExitCode}}", container);
+      const exit = await dockerWhileTheFakesAnswer("inspect", "--format", "{{.State.ExitCode}}", follower.container);
       expect(exit.stdout.trim()).toBe("143");
     } finally {
-      docker("rm", "--force", container);
+      for (const container of containers) docker("rm", "--force", container);
       await grafana.close();
       await runpod.close();
     }
