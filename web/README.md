@@ -277,7 +277,8 @@ The GitHub Actions workflow `../.github/workflows/web.yml` has two main jobs:
   whose limits `test/worker-limits.test.ts` compares with the form's), nor the workflow skips it,
   and GitHub counts the skip as passed.
 - `publish`, on every push to `main` that changes `web/` or the workflow: builds this image and
-  publishes it to Docker Hub as `<docker hub user>/runpodslsproj-web`, tagged `latest` and with the commit SHA.
+  publishes it to Docker Hub as `<docker hub user>/runpodslsproj-web`, tagged with the full commit SHA only. There is no `latest` tag, so a tag always means one fixed version
+  (ADR-0007).
   The user comes from the repository variable `DOCKERHUB_USERNAME` (see [Deploying](#deploying-steps-only-the-owner-can-do)).
 
 `publish` doesn't re-run the tests: `main` takes changes only through pull requests that passed
@@ -336,8 +337,8 @@ real email address, password or key in this repository.
    your Docker Hub account makes new repositories private; keep it public, since Runpod pulls the
    image without credentials.
 6. **Create the CPU pod**: Runpod console → *Pods* → *Deploy* → *CPU*, with
-   - container image `docker.io/<docker hub user>/runpodslsproj-web:latest`
-     (or a commit SHA tag to pin a version),
+   - container image `docker.io/<docker hub user>/runpodslsproj-web:<full commit SHA>`, the SHA of a published
+     image (the tag of a successful *Web* run's `publish` job, or any tag in the Docker Hub repository),
    - *Expose HTTP ports*: `3000`, no volume (the pod keeps nothing),
    - environment variables:
 
@@ -406,8 +407,44 @@ follow GitHub issue #51 to check them against the real site.
 
     The Wait and run time figures themselves rest on the assumption about Runpod's reply described under [Metrics](#metrics).
 
-Start and stop the pod by hand. A new image is published on every push to `main`; to run it,
-restart or redeploy the pod so it pulls `latest` again, or set the image to the new SHA tag.
+The **Deploy web** workflow (`.github/workflows/deploy-web.yml`) points the pod at one published image. It needs step 11,
+which you can do any time after step 6.
+
+11. **Give Deploy web its key and the pod's id.**
+    - Runpod console → *Settings → API Keys → Create API Key*, named for example `deploy-web`. This is a key of its
+      own, separate from the app's `RUNPOD_API_KEY` (step 4), so either can be revoked without breaking the other. Give
+      it the narrowest access Runpod allows that can still read and edit pods: if the console offers a restricted key
+      with pod read and write only, pick that; if not, a *Read / Write* key that is used for nothing else. Copy it once;
+      it is a secret, keep it out of the repository and out of chat.
+    - On GitHub: the repository's *Settings → Environments → New environment*, named `production`. In it, add the
+      secret `RUNPOD_DEPLOY_API_KEY` (the key) and the variable `RUNPOD_WEB_POD_ID` (the pod's id from step 6, the part
+      before `-3000` in its proxy URL). The workflow also reads the repository variable `DOCKERHUB_USERNAME` from step 5.
+
+    **To deploy**, go to *Actions → Deploy web → Run workflow* and leave `tag` empty: it deploys the newest image
+    published from `main` (the commit of the newest successful Web run there for a push) and names that commit in the
+    run's summary. Tick *dry_run* the first time: it does every check and writes the summary without changing anything.
+
+    **To roll back**, run it again and give an earlier full commit SHA as `tag`. The previous run's summary shows the
+    image it replaced, and so the SHA to give.
+
+    Every run, dry runs included, first refuses a `tag` that isn't 40 lowercase hex characters and fails if Docker Hub
+    has no image with that tag (an anonymous lookup, since the repository is public), before it touches the pod. A real
+    run then refuses a pod that isn't running (start it first), leaves a pod that already runs the image alone, and
+    otherwise changes only the pod's image, which resets the pod. It then waits until Runpod reports the new image
+    running in a container started after the change (so a moment's stale report of the old container doesn't count),
+    and then until `/sign-in` answers 200 over the proxy URL; that page answers signed-out visitors without
+    redirecting, so a 200 means the app itself answered.
+
+    The workflow runs `node scripts/deploy-web.mjs` in `web/` with `RUNPOD_DEPLOY_API_KEY`, `RUNPOD_WEB_POD_ID`,
+    `IMAGE` (the full image reference) and `DRY_RUN` (`true` or `false`). It writes the summary as Markdown to stdout
+    and to `$GITHUB_STEP_SUMMARY` when that is set, and its progress to stderr. The tests point it at fakes through
+    `RUNPOD_PODS_API_BASE`, `DOCKER_AUTH_BASE`, `DOCKER_REGISTRY_BASE` and `WEB_SITE_URL`, and shorten its waits through
+    `DEPLOY_POLL_INTERVAL_MS`, `DEPLOY_START_LIMIT_MS` and `DEPLOY_HEALTH_LIMIT_MS`.
+
+Start and stop the pod by hand. A new image is published, under its commit SHA only, on every push to `main`, and
+it doesn't go live by itself: run the **Deploy web** workflow (step 11). If the version needs new migrations,
+push them to the hosted project first, since the old pod keeps running until you deploy. Once the pod is on a SHA
+tag, delete the stale `latest` tag from the Docker Hub repository by hand; nothing pushes it any more.
 
 ## Dealing with a bad User (Owner)
 

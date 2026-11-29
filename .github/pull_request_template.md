@@ -8,7 +8,7 @@ Closes #
 -
 
 ## Before deploying (Owner)
-<!-- Steps in order, and what must happen before the pod next pulls `latest`. Write "Nothing" when there are none. -->
+<!-- Steps in order, and what must happen before the Owner deploys this version. Write "Nothing" when there are none. -->
 -
 
 ## Testing
