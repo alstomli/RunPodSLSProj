@@ -7,7 +7,7 @@ import { errorMessage } from "./utils/unknown";
 
 export async function startServer() {
   failAtBootIfMisconfigured();
-  const { jobLimits, jobFollowerTimer } = config();
+  const { jobLimits, jobFollowerTimer, stopSignalsLeftToTheApp } = config();
   try {
     await publishJobLimits(jobLimits);
     startMetrics();
@@ -15,7 +15,7 @@ export async function startServer() {
     console.error(`Can't start: ${errorMessage(error)}`);
     process.exit(1);
   }
-  if (process.env.NEXT_MANUAL_SIG_HANDLE) exitAfterTheLastPushWhenStopped();
+  if (stopSignalsLeftToTheApp) exitAfterTheLastPushWhenStopped();
   if (jobFollowerTimer) startJobFollower();
 }
 

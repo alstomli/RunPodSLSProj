@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { loadConfig } from "@/lib/config";
+import { describe, expect, inject, it } from "vitest";
+import { GRAFANA_CLOUD_VARIABLES, loadConfig } from "@/lib/config";
+import { GRAFANA_CLOUD_VARIABLES as SCRIPTS_GRAFANA_CLOUD_VARIABLES } from "../scripts/grafana-cloud-variables.mjs";
 
 const ENV = {
   SUPABASE_URL: "http://127.0.0.1:54321",
@@ -35,6 +36,18 @@ describe("configuration", () => {
   it("limits each User to 20 Jobs and the site to 200 Jobs in 24 hours unless USER_LIMIT or SITE_LIMIT overrides it", () => {
     expect(loadConfig(ENV).jobLimits).toEqual({ userLimit: 20, siteLimit: 200 });
     expect(loadConfig({ ...ENV, USER_LIMIT: " 5 ", SITE_LIMIT: "1000" }).jobLimits).toEqual({ userLimit: 5, siteLimit: 1000 });
+  });
+
+  it("leaves SIGTERM and SIGINT to the app only when NEXT_MANUAL_SIG_HANDLE is set, as Next decides", () => {
+    expect(loadConfig(ENV).stopSignalsLeftToTheApp).toBe(false);
+    expect(loadConfig({ ...ENV, NEXT_MANUAL_SIG_HANDLE: "" }).stopSignalsLeftToTheApp).toBe(false);
+    expect(loadConfig({ ...ENV, NEXT_MANUAL_SIG_HANDLE: "true" }).stopSignalsLeftToTheApp).toBe(true);
+  });
+
+  it("names the Grafana Cloud variables the same in the app, the scripts and the tests", () => {
+    expect([...GRAFANA_CLOUD_VARIABLES], "the list dev-local and the smoke test remove").toEqual(SCRIPTS_GRAFANA_CLOUD_VARIABLES);
+    expect(Object.keys(GRAFANA), "this file's Grafana Cloud variables").toEqual([...GRAFANA_CLOUD_VARIABLES]);
+    expect(loadConfig(inject("env")).metrics, "the test server's variables switch metrics on").not.toBeNull();
   });
 
   it("keeps metrics off when neither Grafana Cloud variable is set", () => {

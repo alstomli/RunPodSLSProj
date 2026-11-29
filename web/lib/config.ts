@@ -9,13 +9,14 @@ export type Config = {
   runpodEndpointId: string;
   runpodApiBase: string;
   jobFollowerTimer: boolean;
+  stopSignalsLeftToTheApp: boolean;
   jobLimits: JobLimits;
   metrics: MetricsConfig | null;
 };
 
 export type MetricsConfig = { pushIntervalMs: number };
 
-const GRAFANA_CLOUD = ["OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_HEADERS"] as const;
+export const GRAFANA_CLOUD_VARIABLES = ["OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_HEADERS"] as const;
 
 const ONE_MINUTE_MS = 60_000;
 
@@ -42,6 +43,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     runpodEndpointId: endpointId,
     runpodApiBase: (env.RUNPOD_API_BASE?.trim() || `https://api.runpod.ai/v2/${endpointId}`).replace(/\/+$/, ""),
     jobFollowerTimer: env.JOB_FOLLOWER?.trim().toLowerCase() !== "off",
+    stopSignalsLeftToTheApp: Boolean(env.NEXT_MANUAL_SIG_HANDLE),
     jobLimits: {
       userLimit: positiveWholeNumber(env, "USER_LIMIT", 20),
       siteLimit: positiveWholeNumber(env, "SITE_LIMIT", 200),
@@ -52,8 +54,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
 
 function metricsConfig(env: Record<string, string | undefined>): MetricsConfig | null {
   const pushIntervalMs = positiveWholeNumber(env, "METRICS_PUSH_INTERVAL_MS", ONE_MINUTE_MS);
-  const missing = GRAFANA_CLOUD.filter((name) => !env[name]?.trim());
-  if (missing.length === GRAFANA_CLOUD.length) return null;
+  const missing = GRAFANA_CLOUD_VARIABLES.filter((name) => !env[name]?.trim());
+  if (missing.length === GRAFANA_CLOUD_VARIABLES.length) return null;
   if (missing.length) throw new Error(`Missing environment variable(s): ${missing.join(", ")}`);
   const endpoint = env.OTEL_EXPORTER_OTLP_ENDPOINT?.trim() ?? "";
   if (!URL.canParse(endpoint) || !/^https?:$/.test(new URL(endpoint).protocol)) {
