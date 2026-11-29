@@ -1,5 +1,6 @@
 import "server-only";
 import { config as appConfig, type Config } from "./config";
+import { recordRunpodCallFailed, type RunpodCall } from "./metrics";
 import type { Settings } from "./settings";
 import { errorMessage, field, isOneOf } from "./utils/unknown";
 
@@ -40,7 +41,13 @@ export function runpodClient(
 ) {
   const { runpodApiBase: base, runpodApiKey: key } = config;
 
-  async function call(method: "GET" | "POST", path: string, body?: unknown, safeToRepeat = true): Promise<unknown> {
+  async function call(
+    name: RunpodCall,
+    method: "GET" | "POST",
+    path: string,
+    body?: unknown,
+    safeToRepeat = true,
+  ): Promise<unknown> {
     for (let attempt = 0; ; attempt++) {
       try {
         return await callOnce(method, path, body);
@@ -50,7 +57,10 @@ export function runpodClient(
           status !== undefined &&
           (safeToRepeat ? retryable(status) : status === 429) &&
           attempt < retryDelaysMs.length;
-        if (!again) throw error;
+        if (!again) {
+          if (status !== undefined) recordRunpodCallFailed(name, status);
+          throw error;
+        }
         await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt]));
       }
     }
@@ -85,13 +95,13 @@ export function runpodClient(
 
   return {
     async submit(input: JobInput): Promise<string> {
-      const id = field(await call("POST", "/run", { input }, false), "id");
+      const id = field(await call("run", "POST", "/run", { input }, false), "id");
       if (typeof id !== "string" || !id) throw new RunpodError("Runpod accepted the Job but sent no Job id");
       return id;
     },
 
     async status(jobId: string): Promise<RunpodJob> {
-      const reply = await call("GET", `/status/${encodeURIComponent(jobId)}`);
+      const reply = await call("status", "GET", `/status/${encodeURIComponent(jobId)}`);
       const status = field(reply, "status");
       if (!isOneOf(RUNPOD_STATUSES, status)) {
         throw new RunpodError(`Runpod sent an unknown Job status: ${JSON.stringify(status)}`);
@@ -101,7 +111,7 @@ export function runpodClient(
     },
 
     async cancel(jobId: string): Promise<void> {
-      await call("POST", `/cancel/${encodeURIComponent(jobId)}`);
+      await call("cancel", "POST", `/cancel/${encodeURIComponent(jobId)}`);
     },
   };
 }

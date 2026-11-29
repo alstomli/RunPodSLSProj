@@ -18,6 +18,16 @@ export const JOB_OUTCOMES = ["completed", "failed", "cancelled"] as const;
 
 export type JobOutcome = (typeof JOB_OUTCOMES)[number];
 
+export const RUNPOD_CALLS = ["run", "status", "cancel"] as const;
+
+export type RunpodCall = (typeof RUNPOD_CALLS)[number];
+
+const HTTP_STATUSES = Array.from({ length: 500 }, (_, index) => String(100 + index));
+
+export const RUNPOD_STATUS_OUTSIDE_HTTP = "other";
+
+export const RUNPOD_CALL_STATUSES: readonly string[] = [...HTTP_STATUSES, RUNPOD_STATUS_OUTSIDE_HTTP];
+
 type MetricDefinition = {
   name: string;
   kind: "counter";
@@ -36,10 +46,24 @@ export const METRICS = {
     namesUser: true,
     labels: { outcome: JOB_OUTCOMES },
   },
+  runpodCallsFailed: {
+    name: "runpod.calls.failed",
+    kind: "counter",
+    unit: "",
+    description: "Calls to Runpod that ended in an error after their retries",
+    namesUser: false,
+    labels: { call: RUNPOD_CALLS, status: RUNPOD_CALL_STATUSES },
+  },
 } as const satisfies Record<string, MetricDefinition>;
 
 export function recordJobFinished(userId: string, outcome: JobOutcome) {
   record(({ jobsFinished }) => jobsFinished.add(1, { [USER_ID_LABEL]: userId, outcome }));
+}
+
+export function recordRunpodCallFailed(call: RunpodCall, httpStatus: number) {
+  const sent = String(httpStatus);
+  const status = RUNPOD_CALL_STATUSES.includes(sent) ? sent : RUNPOD_STATUS_OUTSIDE_HTTP;
+  record(({ runpodCallsFailed }) => runpodCallsFailed.add(1, { call, status }));
 }
 
 export function startMetrics() {
@@ -65,7 +89,7 @@ export async function stopMetrics(timeLimitMs = LAST_PUSH_TIME_LIMIT_MS) {
   }
 }
 
-type Instruments = { jobsFinished: Counter };
+type Instruments = { jobsFinished: Counter; runpodCallsFailed: Counter };
 
 type Running = { provider: MeterProvider; instruments: Instruments; stopping: boolean; lastLoggedAt: number | undefined };
 
@@ -133,7 +157,10 @@ function start(settings: MetricsConfig | null): Running | "off" {
 }
 
 function instruments(meter: Meter): Instruments {
-  return { jobsFinished: counter(meter, METRICS.jobsFinished) };
+  return {
+    jobsFinished: counter(meter, METRICS.jobsFinished),
+    runpodCallsFailed: counter(meter, METRICS.runpodCallsFailed),
+  };
 }
 
 function counter(meter: Meter, { name, unit, description }: MetricDefinition) {
