@@ -11,7 +11,7 @@ const PROMETHEUS_KEYWORDS = new Set(["by", "without", "on", "ignoring", "group_l
 
 const LABELS_ON_EVERY_SERIES = ["job", "instance", "service_name", "service_instance_id"];
 
-type Definition = (typeof METRICS)[keyof typeof METRICS];
+type Definition = { name: string; kind: string; unit: string; namesUser: boolean; labels: Record<string, readonly string[]> };
 
 type Dashboard = {
   id?: unknown;
