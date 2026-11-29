@@ -419,11 +419,18 @@ which you can do any time after step 6.
       secret `RUNPOD_DEPLOY_API_KEY` (the key) and the variable `RUNPOD_WEB_POD_ID` (the pod's id from step 6, the part
       before `-3000` in its proxy URL). The workflow also reads the repository variable `DOCKERHUB_USERNAME` from step 5.
 
-    Then, under *Actions → Deploy web → Run workflow*, give the full commit SHA of a published image as `tag`. Tick
-    *dry_run* the first time: it reads the pod and writes the summary without changing anything. A real run refuses a
-    pod that isn't running (start it first), leaves a pod that already runs the image alone, and otherwise changes only
-    the pod's image, which resets the pod. It then waits until the pod is running and `/sign-in` answers over the proxy
-    URL, and its summary names the image it replaced, which is the `tag` to give for a rollback.
+    **To deploy**, go to *Actions → Deploy web → Run workflow* and leave `tag` empty: it deploys the newest image
+    published from `main` (the commit of the newest successful Web run there for a push) and names that commit in the
+    run's summary. Tick *dry_run* the first time: it does every check and writes the summary without changing anything.
+
+    **To roll back**, run it again and give an earlier full commit SHA as `tag`. The previous run's summary shows the
+    image it replaced, and so the SHA to give.
+
+    Every run, dry runs included, first refuses a `tag` that isn't 40 lowercase hex characters and fails if Docker Hub
+    has no image with that tag (an anonymous lookup, since the repository is public), before it touches the pod. A real
+    run then refuses a pod that isn't running (start it first), leaves a pod that already runs the image alone, and
+    otherwise changes only the pod's image, which resets the pod. It then waits until the pod is running and `/sign-in`
+    answers over the proxy URL.
 
 Start and stop the pod by hand. A new image is published on every push to `main`; to run it,
 restart or redeploy the pod so it pulls `latest` again, or set the image to the new SHA tag.
