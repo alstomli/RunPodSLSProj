@@ -16,7 +16,7 @@ Nothing is baked in at build time, and the browser never talks to Supabase or Ru
 |---|---|
 | `SUPABASE_URL` | The Supabase project's URL |
 | `SUPABASE_ANON_KEY` | The Supabase anon key |
-| `SUPABASE_SERVICE_ROLE_KEY` | The Supabase service key (the Job follower uses it, the server once at start to store the limits below, and the Jobs route to record Runpod's refusal of a Job) |
+| `SUPABASE_SERVICE_ROLE_KEY` | The Supabase service key (the Job follower uses it, the server once at start to store the limits below, the Jobs route to record Runpod's refusal of a Job, and the metrics to count the Jobs that count against the Site limit) |
 | `RUNPOD_API_KEY` | The Runpod API key |
 | `RUNPOD_ENDPOINT_ID` | The Endpoint to send Jobs to |
 | `RUNPOD_API_BASE` | Optional. Overrides `https://api.runpod.ai/v2/<endpoint id>` |
