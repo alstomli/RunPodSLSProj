@@ -91,3 +91,22 @@ test("an unfinished Job in the Gallery has no Delete button", async ({ page }) =
   await expect(item).toContainText(/Sent|In the queue|In progress/);
   await expect(item.getByRole("button", { name: "Delete" })).toHaveCount(0);
 });
+
+test("signing out and back in leaves both forms ready to use", async ({ page }) => {
+  const appUrl = smokeEnv("SMOKE_APP_URL");
+  const signIn = page.getByRole("button", { name: "Sign in" });
+  const signOut = page.getByRole("button", { name: "Sign out" });
+
+  await page.goto(`${appUrl}/sign-in`);
+  for (let round = 0; round < 2; round++) {
+    await expect(signIn).toBeEnabled();
+    await expect(page.getByLabel("Password")).toHaveValue("");
+    await page.getByLabel("Email").fill(smokeEnv("SMOKE_USER_EMAIL"));
+    await page.getByLabel("Password").fill(smokeEnv("SMOKE_USER_PASSWORD"));
+    await signIn.click();
+
+    await expect(signOut).toBeEnabled();
+    await signOut.click();
+    await expect(page).toHaveURL(/\/sign-in$/);
+  }
+});

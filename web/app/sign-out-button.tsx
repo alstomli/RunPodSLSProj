@@ -1,11 +1,14 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 export function SignOutButton() {
   const [busy, setBusy] = useState(false);
   const router = useRouter();
+
+  // Next keeps this page alive in a hidden <Activity> after sign-out; re-enable on hide.
+  useEffect(() => () => setBusy(false), []);
 
   async function signOut() {
     setBusy(true);
