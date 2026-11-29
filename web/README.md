@@ -277,7 +277,8 @@ The GitHub Actions workflow `../.github/workflows/web.yml` has two main jobs:
   whose limits `test/worker-limits.test.ts` compares with the form's), nor the workflow skips it,
   and GitHub counts the skip as passed.
 - `publish`, on every push to `main` that changes `web/` or the workflow: builds this image and
-  publishes it to Docker Hub as `<docker hub user>/runpodslsproj-web`, tagged `latest` and with the commit SHA.
+  publishes it to Docker Hub as `<docker hub user>/runpodslsproj-web`, tagged with the full commit SHA only. There is no `latest` tag, so a tag always means one fixed version
+  (ADR-0007).
   The user comes from the repository variable `DOCKERHUB_USERNAME` (see [Deploying](#deploying-steps-only-the-owner-can-do)).
 
 `publish` doesn't re-run the tests: `main` takes changes only through pull requests that passed
@@ -336,8 +337,8 @@ real email address, password or key in this repository.
    your Docker Hub account makes new repositories private; keep it public, since Runpod pulls the
    image without credentials.
 6. **Create the CPU pod**: Runpod console → *Pods* → *Deploy* → *CPU*, with
-   - container image `docker.io/<docker hub user>/runpodslsproj-web:latest`
-     (or a commit SHA tag to pin a version),
+   - container image `docker.io/<docker hub user>/runpodslsproj-web:<full commit SHA>`, the SHA of a published
+     image (the tag of a successful *Web* run's `publish` job, or any tag in the Docker Hub repository),
    - *Expose HTTP ports*: `3000`, no volume (the pod keeps nothing),
    - environment variables:
 
@@ -432,8 +433,10 @@ which you can do any time after step 6.
     otherwise changes only the pod's image, which resets the pod. It then waits until the pod is running and `/sign-in`
     answers over the proxy URL.
 
-Start and stop the pod by hand. A new image is published on every push to `main`; to run it,
-restart or redeploy the pod so it pulls `latest` again, or set the image to the new SHA tag.
+Start and stop the pod by hand. A new image is published, under its commit SHA only, on every push to `main`, and
+it doesn't go live by itself: run the **Deploy web** workflow (step 11). If the version needs new migrations,
+push them to the hosted project first, since the old pod keeps running until you deploy. Once the pod is on a SHA
+tag, delete the stale `latest` tag from the Docker Hub repository by hand; nothing pushes it any more.
 
 ## Dealing with a bad User (Owner)
 

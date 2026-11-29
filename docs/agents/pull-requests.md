@@ -2,7 +2,7 @@
 
 Every PR body fills every section of `.github/pull_request_template.md`, in its order. A section with nothing to say states that and why ("None: docs only"), so a reviewer can tell an empty section from a forgotten one. End the body with the attribution line your instructions give.
 
-Merging to `main` publishes the `latest` image that the pod pulls on its next restart (ADR-0005), so the body is the last place a reviewer sees what the merge will do to the running site.
+Merging to `main` publishes a new image under its commit SHA, and the Owner decides when the pod runs it by deploying that SHA (ADR-0005, ADR-0007), so the body is the last place a reviewer sees what the deploy will do to the running site.
 
 ## Breaking changes
 
