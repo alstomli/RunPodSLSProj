@@ -1,17 +1,18 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useState } from "react";
+
+function reloadToSignInDiscardingSignedInPages() {
+  window.location.assign(new URL("/sign-in", window.location.origin));
+}
 
 export function SignOutButton() {
   const [busy, setBusy] = useState(false);
-  const router = useRouter();
 
   async function signOut() {
     setBusy(true);
     await fetch("/api/auth/sign-out", { method: "POST" }).catch(() => undefined);
-    router.replace("/sign-in");
-    router.refresh();
+    reloadToSignInDiscardingSignedInPages();
   }
 
   return (
