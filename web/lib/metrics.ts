@@ -6,6 +6,7 @@ import { resourceFromAttributes } from "@opentelemetry/resources";
 import { ExportResultCode } from "@opentelemetry/core";
 import { MeterProvider, PeriodicExportingMetricReader, type PushMetricExporter } from "@opentelemetry/sdk-metrics";
 import { config, type MetricsConfig } from "./config";
+import type { LimitName } from "./limits";
 import { errorMessage } from "./utils/unknown";
 
 export const SERVICE_NAME = "runpodslsproj-web";
@@ -28,6 +29,8 @@ export const FAILURE_REASONS = [
 
 export type FailureReason = (typeof FAILURE_REASONS)[number];
 
+export const JOB_LIMIT_NAMES = ["user", "site"] as const satisfies readonly LimitName[];
+
 type MetricDefinition = {
   name: string;
   kind: "counter";
@@ -46,12 +49,24 @@ export const METRICS = {
     namesUser: true,
     labels: { outcome: JOB_OUTCOMES, reason: FAILURE_REASONS },
   },
+  jobsRefused: {
+    name: "jobs.refused",
+    kind: "counter",
+    unit: "",
+    description: "Jobs turned away by the User limit or the Site limit",
+    namesUser: true,
+    labels: { limit: JOB_LIMIT_NAMES },
+  },
 } as const satisfies Record<string, MetricDefinition>;
 
 export function recordJobFinished(userId: string, outcome: "failed", reason: FailureReason): void;
 export function recordJobFinished(userId: string, outcome: Exclude<JobOutcome, "failed">): void;
 export function recordJobFinished(userId: string, outcome: JobOutcome, reason?: FailureReason) {
   record(({ jobsFinished }) => jobsFinished.add(1, { [USER_ID_LABEL]: userId, outcome, ...(reason && { reason }) }));
+}
+
+export function recordJobRefused(userId: string, limit: LimitName) {
+  record(({ jobsRefused }) => jobsRefused.add(1, { [USER_ID_LABEL]: userId, limit }));
 }
 
 export function startMetrics() {
@@ -77,7 +92,7 @@ export async function stopMetrics(timeLimitMs = LAST_PUSH_TIME_LIMIT_MS) {
   }
 }
 
-type Instruments = { jobsFinished: Counter };
+type Instruments = { jobsFinished: Counter; jobsRefused: Counter };
 
 type Running = { provider: MeterProvider; instruments: Instruments; stopping: boolean; lastLoggedAt: number | undefined };
 
@@ -145,7 +160,7 @@ function start(settings: MetricsConfig | null): Running | "off" {
 }
 
 function instruments(meter: Meter): Instruments {
-  return { jobsFinished: counter(meter, METRICS.jobsFinished) };
+  return { jobsFinished: counter(meter, METRICS.jobsFinished), jobsRefused: counter(meter, METRICS.jobsRefused) };
 }
 
 function counter(meter: Meter, { name, unit, description }: MetricDefinition) {
