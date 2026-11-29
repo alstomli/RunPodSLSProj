@@ -232,6 +232,12 @@ up. A User's first Job of each kind counts as 1 that way, although Grafana Cloud
   longer when Grafana widens it for a long time range). One Job is one bar of height 1, never split across bars, and the
   bars of *Jobs finished over time* add up to the table's Completed, Failed and Cancelled columns for the same period. Grafana
   lines the bars up on whole steps, so the first and last bar can reach up to one step past the period's edges.
+- *Wait and run time* takes the same difference per histogram bucket (`le`), over the hour up to each point, and
+  reads the median and 95th percentile from those buckets. The hour is deliberate: a point covering only its own minute
+  would hold one Job at most times, too thin a sample for a 95th percentile, while an hour holds enough Jobs to mean
+  something and still shows a change within the hour. So one Job holds the lines level for an hour after it finishes,
+  and a point is empty when no Job finished in the hour before it. The figures are exact only to a bucket's width: a
+  single Job with a Wait of 25.2 seconds, in the bucket from 20 to 30, shows a median of 25 and a 95th percentile of 29.5.
 - The value before a period is looked for up to 1 hour back. A copy whose pushes stop for more than an hour and then
   resume (Grafana Cloud unreachable all that time) has its whole count counted again in the first bar after the gap, and
   in the table when the gap spans the period's start. A shorter gap, or a restart, counts nothing twice.

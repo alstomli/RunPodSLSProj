@@ -39,12 +39,15 @@ function compact(expr: string) {
   return expr.replace(/\s/g, "");
 }
 
+const WAIT_AND_RUN_TIME_WINDOW = "1h";
+
 function isCumulative(series: string) {
-  return series.endsWith("_total");
+  return /_(total|bucket|sum|count)$/.test(series);
 }
 
 function countWindow(target: Target) {
-  return target.instant ? "$__range" : "$__interval";
+  if (target.instant) return "$__range";
+  return /_(bucket|sum|count)\b/.test(target.expr ?? "") ? WAIT_AND_RUN_TIME_WINDOW : "$__interval";
 }
 
 function seriesCountedOtherwise(expr: string, window: string): string[] {
@@ -233,7 +236,7 @@ describe("the Owner's dashboard", () => {
   });
 
   it("counts each bar over exactly its own step, with a Min step of the push interval, so one event lands in one bar", () => {
-    const bars = (load().panels ?? []).filter((panel) => panel.type === "timeseries" && (panel.targets ?? []).some((target) => parseQuery(target.expr ?? "").names.some(isCumulative)));
+    const bars = (load().panels ?? []).filter((panel) => panel.type === "timeseries" && (panel.targets ?? []).some((target) => parseQuery(target.expr ?? "").names.some((name) => name.endsWith("_total"))));
     expect(bars.map((panel) => panel.title)).toEqual(["Jobs finished over time, by outcome", "Failed Jobs, by reason", "Failed calls to Runpod, and failed Job follower runs"]);
     for (const target of bars.flatMap((panel) => panel.targets ?? [])) {
       expect(target.instant, `${target.expr} is a range query`).toBeFalsy();
@@ -245,6 +248,23 @@ describe("the Owner's dashboard", () => {
     const table = load().panels?.find((panel) => panel.type === "table");
     expect(table?.targets).toHaveLength(4);
     for (const target of table?.targets ?? []) expect(target.instant, `${target.expr} is an instant query`).toBe(true);
+  });
+
+  it("takes the median and 95th percentile of Wait and of run time over the Jobs finished in the hour up to each point", () => {
+    const panel = load().panels?.find((each) => /\bWait\b/.test(each.title ?? ""));
+    const quantiles = (panel?.targets ?? []).map((target) => compact(target.expr ?? ""));
+    const expected = [METRICS.jobWait, METRICS.jobRun].flatMap((definition) =>
+      ["0.5", "0.95"].map((quantile) => compact(`histogram_quantile(${quantile}, sum by (le) (${countOver(seriesNames(definition)[0], WAIT_AND_RUN_TIME_WINDOW)}))`)),
+    );
+    expect(quantiles).toEqual(expected);
+  });
+
+  it("fails on Wait taken with rate(), which misses the first Job after a pod start", () => {
+    const dashboard = load();
+    const target = dashboard.panels?.flatMap((panel) => panel.targets ?? []).find((query) => query.expr?.includes("job_wait_seconds_bucket"));
+    if (!target) throw new Error("no query for Wait");
+    target.expr = "histogram_quantile(0.5, sum by (le) (rate(job_wait_seconds_bucket[$__rate_interval])))";
+    expect(problemsWith(dashboard).join("\n")).toContain(`counts job_wait_seconds_bucket other than as its value at the end of ${WAIT_AND_RUN_TIME_WINDOW}`);
   });
 
   it("fails on a count taken with increase(), which misses the first count of a new series", () => {

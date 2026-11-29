@@ -155,35 +155,35 @@
       "id": 4,
       "type": "timeseries",
       "title": "Wait and run time, median and 95th percentile",
-      "description": "Wait is the time from Runpod accepting a Job until a Worker starts it, a Cold start included. Run time is how long a Worker spent on it. Both are for the whole site.",
+      "description": "Wait is the time from Runpod accepting a Job until a Worker starts it, a Cold start included. Run time is how long a Worker spent on it. Both are for the whole site. Each point covers the Jobs that finished in the hour up to it, so one Job holds a line level for an hour; a point is empty when no Job finished in that hour. Figures are read from buckets, so they are exact only to a bucket's width.",
       "datasource": { "type": "prometheus", "uid": "${datasource}" },
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
       "targets": [
         {
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "histogram_quantile(0.5, sum by (le) (rate(job_wait_seconds_bucket[$__rate_interval])))",
+          "expr": "histogram_quantile(0.5, sum by (le) (last_over_time(job_wait_seconds_bucket[1h]) - (last_over_time(job_wait_seconds_bucket[1h] offset 1h) or last_over_time(job_wait_seconds_bucket[1h]) * 0)))",
           "interval": "1m",
           "legendFormat": "Wait, median"
         },
         {
           "refId": "B",
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(job_wait_seconds_bucket[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le) (last_over_time(job_wait_seconds_bucket[1h]) - (last_over_time(job_wait_seconds_bucket[1h] offset 1h) or last_over_time(job_wait_seconds_bucket[1h]) * 0)))",
           "interval": "1m",
           "legendFormat": "Wait, 95th percentile"
         },
         {
           "refId": "C",
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "histogram_quantile(0.5, sum by (le) (rate(job_run_seconds_bucket[$__rate_interval])))",
+          "expr": "histogram_quantile(0.5, sum by (le) (last_over_time(job_run_seconds_bucket[1h]) - (last_over_time(job_run_seconds_bucket[1h] offset 1h) or last_over_time(job_run_seconds_bucket[1h]) * 0)))",
           "interval": "1m",
           "legendFormat": "Run time, median"
         },
         {
           "refId": "D",
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(job_run_seconds_bucket[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le) (last_over_time(job_run_seconds_bucket[1h]) - (last_over_time(job_run_seconds_bucket[1h] offset 1h) or last_over_time(job_run_seconds_bucket[1h]) * 0)))",
           "interval": "1m",
           "legendFormat": "Run time, 95th percentile"
         }
