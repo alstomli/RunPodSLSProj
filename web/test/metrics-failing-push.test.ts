@@ -30,7 +30,12 @@ describe("when Grafana Cloud refuses or can't be reached", () => {
     const job = await (await browser.post("/api/jobs", { prompt: "a quiet lake" })).json();
 
     await processPendingJobs({ userId: user.id });
-    await expect.poll(() => grafana.refused.length, { timeout: 10_000 }).toBeGreaterThanOrEqual(5);
+    await expect
+      .poll(() => grafana.refused.filter((push) => push.text.includes("jobs.finished")).length, {
+        timeout: 10_000,
+        message: "refused pushes from this process; the test server's pushes hold only its gauges",
+      })
+      .toBeGreaterThanOrEqual(5);
 
     expect((await (await browser.get(`/api/jobs/${job.id}`)).json()).status).toBe("cancelled");
     const lines = logged.mock.calls.map((call) => String(call[0]));
