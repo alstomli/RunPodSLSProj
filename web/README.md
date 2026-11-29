@@ -129,11 +129,18 @@ The app counts what happens to Jobs and pushes the counts to Grafana Cloud over 
 
 | Metric (OTLP name) | In Grafana | Labels |
 |---|---|---|
-| `jobs.finished` | `jobs_finished_total` | `user_id`; `outcome`: `completed`, `failed`, `cancelled` |
+| `jobs.finished` | `jobs_finished_total` | `user_id`; `outcome`: `completed`, `failed`, `cancelled`; `reason` (failed only) |
 | `jobs.refused` | `jobs_refused_total` | `user_id`; `limit`: `user`, `site` |
 | `job.wait` (histogram, seconds) | `job_wait_seconds_bucket`, `_sum`, `_count` | none |
 | `job.run` (histogram, seconds) | `job_run_seconds_bucket`, `_sum`, `_count` | none |
+| `site.jobs.counted` | `site_jobs_counted` | none |
+| `site.limit` | `site_limit` | none |
 
+- `site.jobs.counted` and `site.limit` are gauges: the Jobs counted against the Site limit in the last 24 hours, and the
+  configured Site limit. Every copy of the app reads both when a push is collected, so dashboard queries take the
+  maximum across instances. The count is read from the database with the service key (Jobs Runpod refused left out,
+  as when the limit is enforced). If the read fails, or takes longer than the push interval (30 seconds at most),
+  that push goes out without `site.jobs.counted`; a failed read is logged like a failed push.
 - A Job is counted once, when the Job follower marks it finished, by the copy of the app whose update changed the row.
   A Job that Runpod refuses at submit is not a finished Job.
 - A Job turned away by the User limit or the Site limit is counted as refused where the Jobs route answers 429,
@@ -161,6 +168,16 @@ The app counts what happens to Jobs and pushes the counts to Grafana Cloud over 
   `OTEL_EXPORTER_OTLP_PROTOCOL` has no effect: the app always sends JSON over HTTP.
 - `npm run dev:local` and the smoke test remove the two variables from what they pass on, so a developer's shell
   can't make a local run push to a real stack. The tests push to a fake Grafana Cloud (`test/fake-grafana.ts`).
+
+A failed Job carries one `reason`, chosen by the Job follower from this list and never taken from the error's text:
+
+| `reason` | The Job follower saw |
+|---|---|
+| `worker_error` | Runpod reports `COMPLETED` with an error from the Worker, or with no image |
+| `failed_on_runpod` | Runpod reports `FAILED` |
+| `timed_out` | Runpod reports `TIMED_OUT` |
+| `result_expired` | Runpod answers 404 for the Job |
+| `never_reached_runpod` | a Job still unsent 2 minutes after it was created |
 
 The image sets `NEXT_MANUAL_SIG_HANDLE=true`, which hands SIGTERM and SIGINT to the app: it makes the last push
 and exits, with the same exit codes as Next (143 and 130). Next's own handler would exit before the push arrived.

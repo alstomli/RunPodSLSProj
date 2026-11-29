@@ -6,7 +6,7 @@ import { resourceFromAttributes } from "@opentelemetry/resources";
 import { ExportResultCode } from "@opentelemetry/core";
 import { MeterProvider, PeriodicExportingMetricReader, type PushMetricExporter } from "@opentelemetry/sdk-metrics";
 import { config, type MetricsConfig } from "./config";
-import type { LimitName } from "./limits";
+import { jobsCountedAgainstSiteLimit, type LimitName } from "./limits";
 import { errorMessage } from "./utils/unknown";
 
 export const SERVICE_NAME = "runpodslsproj-web";
@@ -19,11 +19,21 @@ export const JOB_OUTCOMES = ["completed", "failed", "cancelled"] as const;
 
 export type JobOutcome = (typeof JOB_OUTCOMES)[number];
 
+export const FAILURE_REASONS = [
+  "worker_error",
+  "timed_out",
+  "failed_on_runpod",
+  "result_expired",
+  "never_reached_runpod",
+] as const;
+
+export type FailureReason = (typeof FAILURE_REASONS)[number];
+
 export const JOB_LIMIT_NAMES = ["user", "site"] as const satisfies readonly LimitName[];
 
 type MetricDefinition = {
   name: string;
-  kind: "counter" | "histogram";
+  kind: "counter" | "gauge" | "histogram";
   unit: string;
   description: string;
   namesUser: boolean;
@@ -39,7 +49,7 @@ export const METRICS = {
     unit: "",
     description: "Jobs that completed, failed or were cancelled",
     namesUser: true,
-    labels: { outcome: JOB_OUTCOMES },
+    labels: { outcome: JOB_OUTCOMES, reason: FAILURE_REASONS },
   },
   jobsRefused: {
     name: "jobs.refused",
@@ -48,6 +58,22 @@ export const METRICS = {
     description: "Jobs turned away by the User limit or the Site limit",
     namesUser: true,
     labels: { limit: JOB_LIMIT_NAMES },
+  },
+  siteLimit: {
+    name: "site.limit",
+    kind: "gauge",
+    unit: "",
+    description: "The Site limit: Jobs all Users together may create in 24 hours",
+    namesUser: false,
+    labels: {},
+  },
+  siteJobsCounted: {
+    name: "site.jobs.counted",
+    kind: "gauge",
+    unit: "",
+    description: "Jobs counted against the Site limit in the last 24 hours",
+    namesUser: false,
+    labels: {},
   },
   jobWait: {
     name: "job.wait",
@@ -67,8 +93,10 @@ export const METRICS = {
   },
 } as const satisfies Record<string, MetricDefinition>;
 
-export function recordJobFinished(userId: string, outcome: JobOutcome) {
-  record(({ jobsFinished }) => jobsFinished.add(1, { [USER_ID_LABEL]: userId, outcome }));
+export function recordJobFinished(userId: string, outcome: "failed", reason: FailureReason): void;
+export function recordJobFinished(userId: string, outcome: Exclude<JobOutcome, "failed">): void;
+export function recordJobFinished(userId: string, outcome: JobOutcome, reason?: FailureReason) {
+  record(({ jobsFinished }) => jobsFinished.add(1, { [USER_ID_LABEL]: userId, outcome, ...(reason && { reason }) }));
 }
 
 export function recordJobRefused(userId: string, limit: LimitName) {
@@ -165,13 +193,25 @@ function start(settings: MetricsConfig | null): Running | "off" {
       .filter((metric) => metric.namesUser)
       .map((metric) => ({ instrumentName: metric.name, aggregationCardinalityLimit: GRAFANA_FREE_PLAN_ACTIVE_SERIES })),
   });
-  const state: Running = {
-    provider,
-    instruments: instruments(provider.getMeter(SERVICE_NAME)),
-    stopping: false,
-    lastLoggedAt: undefined,
-  };
+  const meter = provider.getMeter(SERVICE_NAME);
+  const state: Running = { provider, instruments: instruments(meter), stopping: false, lastLoggedAt: undefined };
+  readWhenPushed(meter, state);
   return state;
+}
+
+function readWhenPushed(meter: Meter, state: Running) {
+  gauge(meter, state, METRICS.siteLimit, () => config().jobLimits.siteLimit);
+  gauge(meter, state, METRICS.siteJobsCounted, () => jobsCountedAgainstSiteLimit());
+}
+
+function gauge(meter: Meter, state: Running, { name, unit, description }: MetricDefinition, read: () => number | Promise<number>) {
+  meter.createObservableGauge(name, { unit, description }).addCallback(async (push) => {
+    try {
+      push.observe(await read());
+    } catch (error) {
+      logOccasionally(state, `${name} is left out of a push: ${errorMessage(error)}`);
+    }
+  });
 }
 
 function instruments(meter: Meter): Instruments {
