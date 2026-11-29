@@ -2,6 +2,10 @@ import http from "node:http";
 
 export const TEST_POD = { apiKey: "test-deploy-key", id: "test-web-pod" };
 
+export const STARTED_BEFORE_PATCH = "2026-11-28T10:00:00.000Z";
+const STARTED_AFTER_RESET = "2026-11-28T10:05:00.000Z";
+const PROXY_HAS_NOTHING_TO_REACH = 502;
+
 export type RecordedRequest = {
   method: string;
   path: string;
@@ -9,10 +13,11 @@ export type RecordedRequest = {
   body: unknown;
 };
 
-type Pod = { image: string; status: string };
+type Pod = { image: string; status: string; startedAt: string | null };
 
 type Script = {
-  pod: Pod;
+  pod: Omit<Pod, "startedAt">;
+  staleRunningReadsAfterPatch?: number;
   statusesAfterPatch?: string[];
   apiAnswer?: number;
   siteAnswer?: number;
@@ -32,11 +37,10 @@ function imageOf(body: unknown): string | undefined {
   return typeof body.image === "string" ? body.image : undefined;
 }
 
-// A fake of Runpod's REST v2 pods API for one pod, plus the site the pod serves over its proxy URL.
-// The site answers 502 while the pod isn't RUNNING, as Runpod's proxy does. The pod's status after a PATCH steps through statusesAfterPatch, one per read, and then stays at the last one.
 export class FakeRunpodPods {
   readonly requests: RecordedRequest[] = [];
-  private pod: Pod = { image: "", status: "RUNNING" };
+  private pod: Pod = { image: "", status: "RUNNING", startedAt: STARTED_BEFORE_PATCH };
+  private staleRunningReadsAfterPatch = 0;
   private statusesAfterPatch: string[] = ["RUNNING"];
   private apiAnswer: number | undefined;
   private siteAnswer = 200;
@@ -76,8 +80,9 @@ export class FakeRunpodPods {
     return this.requests.filter((request) => request.path.startsWith("/site/"));
   }
 
-  script({ pod, statusesAfterPatch = ["RUNNING"], apiAnswer, siteAnswer = 200 }: Script) {
-    this.pod = { ...pod };
+  script({ pod, staleRunningReadsAfterPatch = 0, statusesAfterPatch = ["RUNNING"], apiAnswer, siteAnswer = 200 }: Script) {
+    this.pod = { ...pod, startedAt: STARTED_BEFORE_PATCH };
+    this.staleRunningReadsAfterPatch = staleRunningReadsAfterPatch;
     this.statusesAfterPatch = [...statusesAfterPatch];
     this.apiAnswer = apiAnswer;
     this.siteAnswer = siteAnswer;
@@ -90,6 +95,17 @@ export class FakeRunpodPods {
     return new Promise((resolve) => this.server.close(() => resolve()));
   }
 
+  private advanceAfterPatch() {
+    if (this.staleRunningReadsAfterPatch > 0) {
+      this.staleRunningReadsAfterPatch -= 1;
+      this.pod.status = "RUNNING";
+      this.pod.startedAt = STARTED_BEFORE_PATCH;
+      return;
+    }
+    this.pod.status = this.statusesAfterPatch.length > 1 ? this.statusesAfterPatch.shift()! : this.statusesAfterPatch[0];
+    this.pod.startedAt = this.pod.status === "RUNNING" ? STARTED_AFTER_RESET : null;
+  }
+
   private async handle(req: http.IncomingMessage, res: http.ServerResponse) {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(Buffer.from(chunk));
@@ -99,8 +115,7 @@ export class FakeRunpodPods {
     this.requests.push({ method, path, authorization: req.headers.authorization, body });
 
     if (path.startsWith("/site/")) {
-      // Runpod's proxy has nothing to reach until the pod runs.
-      res.writeHead(this.pod.status === "RUNNING" ? this.siteAnswer : 502, { "Content-Type": "text/html" });
+      res.writeHead(this.pod.status === "RUNNING" ? this.siteAnswer : PROXY_HAS_NOTHING_TO_REACH, { "Content-Type": "text/html" });
       res.end("<html></html>");
       return;
     }
@@ -115,9 +130,7 @@ export class FakeRunpodPods {
     if (path !== `/v2/pods/${TEST_POD.id}`) return reply(404, { error: "pod not found" });
 
     if (method === "GET") {
-      if (this.patched) {
-        this.pod.status = this.statusesAfterPatch.length > 1 ? this.statusesAfterPatch.shift()! : this.statusesAfterPatch[0];
-      }
+      if (this.patched) this.advanceAfterPatch();
       return reply(200, { id: TEST_POD.id, ...this.pod });
     }
     if (method === "PATCH") {

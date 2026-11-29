@@ -1,18 +1,20 @@
-// Deploy web: points the web pod at one image through Runpod's REST v2 pods API.
-// The Deploy web workflow runs it; the tests run it against a fake pods API. Run it as
-//   node scripts/deploy-web.mjs
-// with RUNPOD_DEPLOY_API_KEY, RUNPOD_WEB_POD_ID, IMAGE (the full image reference) and DRY_RUN ("true" or "false").
-// Before the pod is touched, the tag of IMAGE must be a full commit SHA, and Docker Hub must have an image with it (checked anonymously, since the repository is public).
-// RUNPOD_PODS_API_BASE, DOCKER_AUTH_BASE, DOCKER_REGISTRY_BASE, WEB_SITE_URL and the DEPLOY_*_MS timings are overridable for tests.
-// The summary goes to stdout as Markdown, and also to $GITHUB_STEP_SUMMARY when that is set. Progress goes to stderr.
 import fs from "node:fs";
 
 const MILLISECONDS_PER_SECOND = 1000;
 const REQUEST_TIMEOUT_MS = 30 * MILLISECONDS_PER_SECOND;
+const FULL_COMMIT_SHA = /^[0-9a-f]{40}$/;
+const DOCKER_HUB_HOST_PREFIX = /^docker\.io\//;
+const MANIFEST_MEDIA_TYPES = [
+  "application/vnd.oci.image.index.v1+json",
+  "application/vnd.docker.distribution.manifest.list.v2+json",
+  "application/vnd.oci.image.manifest.v1+json",
+  "application/vnd.docker.distribution.manifest.v2+json",
+];
+const PAGE_THE_APP_SERVES_TO_SIGNED_OUT_VISITORS = "/sign-in";
 
 class DeployError extends Error {}
 
-function number(env, name, fallback) {
+function millisecondsFrom(env, name, fallback) {
   const value = env[name];
   if (value === undefined || value === "") return fallback;
   const parsed = Number(value);
@@ -20,27 +22,39 @@ function number(env, name, fallback) {
   return parsed;
 }
 
+function parseImageReference(image) {
+  const name = image.slice(image.lastIndexOf("/") + 1);
+  const tagStart = name.includes(":") ? image.lastIndexOf(":") : image.length;
+  return {
+    repository: image.slice(0, tagStart).replace(DOCKER_HUB_HOST_PREFIX, ""),
+    tag: tagStart < image.length ? image.slice(tagStart + 1) : undefined,
+  };
+}
+
+const withoutTrailingSlashes = (url) => url.replace(/\/+$/, "");
+
 function settingsFrom(env) {
   const missing = ["RUNPOD_DEPLOY_API_KEY", "RUNPOD_WEB_POD_ID", "IMAGE"].filter((name) => !env[name]);
   if (missing.length) throw new DeployError(`missing ${missing.join(", ")}`);
   const podId = env.RUNPOD_WEB_POD_ID;
-  const tag = tagOf(env.IMAGE);
-  if (!/^[0-9a-f]{40}$/.test(tag ?? "")) {
+  const { repository, tag } = parseImageReference(env.IMAGE);
+  if (!FULL_COMMIT_SHA.test(tag ?? "")) {
     throw new DeployError(`the tag ${JSON.stringify(tag ?? "")} isn't a full commit SHA (40 lowercase hex characters)`);
   }
   return {
     apiKey: env.RUNPOD_DEPLOY_API_KEY,
     podId,
     image: env.IMAGE,
+    repository,
     tag,
     dryRun: env.DRY_RUN === "true",
-    apiBase: (env.RUNPOD_PODS_API_BASE || "https://api.runpod.io/v2").replace(/\/+$/, ""),
-    dockerAuthBase: (env.DOCKER_AUTH_BASE || "https://auth.docker.io").replace(/\/+$/, ""),
-    dockerRegistryBase: (env.DOCKER_REGISTRY_BASE || "https://registry-1.docker.io").replace(/\/+$/, ""),
-    siteUrl: (env.WEB_SITE_URL || `https://${podId}-3000.proxy.runpod.net`).replace(/\/+$/, ""),
-    pollMs: number(env, "DEPLOY_POLL_INTERVAL_MS", 5 * MILLISECONDS_PER_SECOND),
-    startLimitMs: number(env, "DEPLOY_START_LIMIT_MS", 10 * 60 * MILLISECONDS_PER_SECOND),
-    healthLimitMs: number(env, "DEPLOY_HEALTH_LIMIT_MS", 5 * 60 * MILLISECONDS_PER_SECOND),
+    apiBase: withoutTrailingSlashes(env.RUNPOD_PODS_API_BASE || "https://api.runpod.io/v2"),
+    dockerAuthBase: withoutTrailingSlashes(env.DOCKER_AUTH_BASE || "https://auth.docker.io"),
+    dockerRegistryBase: withoutTrailingSlashes(env.DOCKER_REGISTRY_BASE || "https://registry-1.docker.io"),
+    siteUrl: withoutTrailingSlashes(env.WEB_SITE_URL || `https://${podId}-3000.proxy.runpod.net`),
+    pollMs: millisecondsFrom(env, "DEPLOY_POLL_INTERVAL_MS", 5 * MILLISECONDS_PER_SECOND),
+    startLimitMs: millisecondsFrom(env, "DEPLOY_START_LIMIT_MS", 10 * 60 * MILLISECONDS_PER_SECOND),
+    healthLimitMs: millisecondsFrom(env, "DEPLOY_HEALTH_LIMIT_MS", 5 * 60 * MILLISECONDS_PER_SECOND),
   };
 }
 
@@ -48,22 +62,26 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const log = (line) => process.stderr.write(`${line}\n`);
 
-async function pods(settings, method, body) {
-  const label = `${method} /pods/${settings.podId}`;
-  let response;
+const messageOf = (error) => (error instanceof Error ? error.message : String(error));
+
+async function request(service, label, url, init) {
   try {
-    response = await fetch(`${settings.apiBase}/pods/${encodeURIComponent(settings.podId)}`, {
-      method,
-      headers: {
-        Authorization: `Bearer ${settings.apiKey}`,
-        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
+    return await fetch(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
   } catch (error) {
-    throw new DeployError(`Runpod didn't answer ${label}: ${error instanceof Error ? error.message : String(error)}`);
+    throw new DeployError(`${service} didn't answer ${label}: ${messageOf(error)}`);
   }
+}
+
+async function askRunpodForPod(settings, method, body) {
+  const label = `${method} /pods/${settings.podId}`;
+  const response = await request("Runpod", label, `${settings.apiBase}/pods/${encodeURIComponent(settings.podId)}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${settings.apiKey}`,
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
   if (!response.ok) throw new DeployError(`Runpod answered ${response.status} to ${label}`);
   const pod = await response.json().catch(() => null);
   if (typeof pod?.image !== "string" || typeof pod?.status !== "string") {
@@ -72,68 +90,69 @@ async function pods(settings, method, body) {
   return pod;
 }
 
-async function dockerHub(label, url, headers, method) {
-  let response;
-  try {
-    response = await fetch(url, { method, headers, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
-  } catch (error) {
-    throw new DeployError(`Docker Hub didn't answer ${label}: ${error instanceof Error ? error.message : String(error)}`);
-  }
-  return response;
+async function fetchAnonymousPullToken(settings) {
+  const label = "the pull token request";
+  const scope = encodeURIComponent(`repository:${settings.repository}:pull`);
+  const response = await request("Docker Hub", label, `${settings.dockerAuthBase}/token?service=registry.docker.io&scope=${scope}`, {
+    method: "GET",
+  });
+  if (!response.ok) throw new DeployError(`Docker Hub answered ${response.status} to ${label}`);
+  const { token } = (await response.json().catch(() => null)) ?? {};
+  if (typeof token !== "string") throw new DeployError(`Docker Hub's answer to ${label} has no token`);
+  return token;
 }
 
-// An anonymous manifest lookup: ask for a pull token without credentials, then ask for the manifest with that tag.
-async function checkImageExists(settings) {
-  const withoutHost = settings.image.replace(/^docker\.io\//, "");
-  const repository = withoutHost.slice(0, withoutHost.lastIndexOf(":"));
-  const tokenLabel = "the pull token request";
-  const tokenUrl = `${settings.dockerAuthBase}/token?service=registry.docker.io&scope=${encodeURIComponent(`repository:${repository}:pull`)}`;
-  const tokenResponse = await dockerHub(tokenLabel, tokenUrl, {}, "GET");
-  if (!tokenResponse.ok) throw new DeployError(`Docker Hub answered ${tokenResponse.status} to ${tokenLabel}`);
-  const { token } = (await tokenResponse.json().catch(() => null)) ?? {};
-  if (typeof token !== "string") throw new DeployError(`Docker Hub's answer to ${tokenLabel} has no token`);
-
-  const manifestLabel = `the manifest request for ${settings.image}`;
-  const manifest = await dockerHub(
-    manifestLabel,
-    `${settings.dockerRegistryBase}/v2/${repository}/manifests/${encodeURIComponent(settings.tag)}`,
-    {
-      Authorization: `Bearer ${token}`,
-      Accept: [
-        "application/vnd.oci.image.index.v1+json",
-        "application/vnd.docker.distribution.manifest.list.v2+json",
-        "application/vnd.oci.image.manifest.v1+json",
-        "application/vnd.docker.distribution.manifest.v2+json",
-      ].join(", "),
-    },
-    "HEAD",
+async function checkImageIsPublished(settings) {
+  const token = await fetchAnonymousPullToken(settings);
+  const label = `the manifest request for ${settings.image}`;
+  const manifest = await request(
+    "Docker Hub",
+    label,
+    `${settings.dockerRegistryBase}/v2/${settings.repository}/manifests/${encodeURIComponent(settings.tag)}`,
+    { method: "HEAD", headers: { Authorization: `Bearer ${token}`, Accept: MANIFEST_MEDIA_TYPES.join(", ") } },
   );
   if (manifest.status === 404) throw new DeployError(`Docker Hub has no image ${settings.image}; publish it or give another tag`);
-  if (!manifest.ok) throw new DeployError(`Docker Hub answered ${manifest.status} to ${manifestLabel}`);
+  if (!manifest.ok) throw new DeployError(`Docker Hub answered ${manifest.status} to ${label}`);
 }
 
-async function waitUntilRunning(settings) {
+function startedAfter(pod, startedBeforeChange) {
+  const started = Date.parse(pod.startedAt ?? "");
+  const before = Date.parse(startedBeforeChange ?? "");
+  return Number.isFinite(started) && (!Number.isFinite(before) || started > before);
+}
+
+function runsNewContainer(pod, settings, startedBeforeChange) {
+  return pod.image === settings.image && pod.status === "RUNNING" && startedAfter(pod, startedBeforeChange);
+}
+
+function describeState(pod, startedBeforeChange) {
+  return pod.status === "RUNNING" && !startedAfter(pod, startedBeforeChange)
+    ? `${pod.status} on the container started at ${pod.startedAt}`
+    : pod.status;
+}
+
+async function waitUntilNewContainerRuns(settings, startedBeforeChange) {
   const deadline = Date.now() + settings.startLimitMs;
   for (;;) {
-    const pod = await pods(settings, "GET");
-    if (pod.status === "RUNNING") return;
+    const pod = await askRunpodForPod(settings, "GET");
+    if (runsNewContainer(pod, settings, startedBeforeChange)) return;
     if (pod.status === "ERROR") throw new DeployError("the pod reached ERROR after its image was changed; see its logs in the Runpod console");
+    const state = describeState(pod, startedBeforeChange);
     if (Date.now() >= deadline) {
-      throw new DeployError(`the pod wasn't RUNNING within ${settings.startLimitMs / MILLISECONDS_PER_SECOND} s (last status ${pod.status})`);
+      throw new DeployError(`the pod wasn't RUNNING within ${settings.startLimitMs / MILLISECONDS_PER_SECOND} s (last status ${state})`);
     }
-    log(`The pod is ${pod.status}; waiting.`);
+    log(`The pod is ${state}; waiting.`);
     await wait(settings.pollMs);
   }
 }
 
-// The sign-in page answers 200 to a signed-out visitor without redirecting, so a 200 means the app itself answered.
-async function waitUntilSiteAnswers(settings) {
-  const page = `${settings.siteUrl}/sign-in`;
+async function waitUntilAppAnswers(settings) {
+  const page = `${settings.siteUrl}${PAGE_THE_APP_SERVES_TO_SIGNED_OUT_VISITORS}`;
   const deadline = Date.now() + settings.healthLimitMs;
   for (;;) {
     const answer = await fetch(page, { redirect: "manual", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) }).then(
       (response) => String(response.status),
-      (error) => (error instanceof Error ? error.message : String(error)),
+      messageOf,
     );
     if (answer === "200") return;
     if (Date.now() >= deadline) {
@@ -144,13 +163,8 @@ async function waitUntilSiteAnswers(settings) {
   }
 }
 
-function tagOf(image) {
-  const name = image.slice(image.lastIndexOf("/") + 1);
-  return name.includes(":") ? name.slice(name.lastIndexOf(":") + 1) : undefined;
-}
-
 function summary({ heading, replaced, deployed, note }) {
-  const rollBack = tagOf(replaced);
+  const rollBack = parseImageReference(replaced).tag;
   return [
     `## ${heading}`,
     "",
@@ -166,8 +180,8 @@ function summary({ heading, replaced, deployed, note }) {
 }
 
 async function deploy(settings) {
-  await checkImageExists(settings);
-  const pod = await pods(settings, "GET");
+  await checkImageIsPublished(settings);
+  const pod = await askRunpodForPod(settings, "GET");
   if (pod.status !== "RUNNING") {
     throw new DeployError(`the pod is ${pod.status}, not RUNNING; start it in the Runpod console first`);
   }
@@ -183,9 +197,9 @@ async function deploy(settings) {
     });
   }
   log(`Changing the pod's image from ${pod.image} to ${settings.image}.`);
-  await pods(settings, "PATCH", { image: settings.image });
-  await waitUntilRunning(settings);
-  await waitUntilSiteAnswers(settings);
+  await askRunpodForPod(settings, "PATCH", { image: settings.image });
+  await waitUntilNewContainerRuns(settings, pod.startedAt);
+  await waitUntilAppAnswers(settings);
   return summary({ heading: "Deploy web", replaced: pod.image, deployed: settings.image });
 }
 
