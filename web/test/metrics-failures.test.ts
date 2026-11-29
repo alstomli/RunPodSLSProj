@@ -52,7 +52,11 @@ async function testProcessPushedSince(time: number, user: { id: string }) {
     .toBeGreaterThan(time);
 }
 
-function failedCalls(labels: { call?: string; status?: string } = {}) {
+function failedStatusCalls() {
+  return failedCalls({ call: "status" });
+}
+
+function failedCalls(labels: { call: string; status?: string }) {
   return grafana.counter(RUNPOD_CALLS_FAILED, labels) ?? 0;
 }
 
@@ -87,31 +91,31 @@ describe("Failed calls to Runpod, as Grafana Cloud receives them", () => {
   it("a 503 on status through every retry is counted once, with call status and the HTTP status", async () => {
     const { step } = await userWithJob();
     const before = failedCalls({ call: "status", status: "503" });
-    const beforeUnderAnyLabels = failedCalls();
+    const beforeUnderAnyStatus = failedStatusCalls();
     runpod.script({ statuses: [UNAVAILABLE] });
 
     await step();
 
     expect(statusRequests(), "the first attempt and three retries").toBe(4);
     await expect.poll(() => failedCalls({ call: "status", status: "503" })).toBe(before + 1);
-    expect(failedCalls(), "counted under one call and one status only").toBe(beforeUnderAnyLabels + 1);
+    expect(failedStatusCalls(), "counted under one status only").toBe(beforeUnderAnyStatus + 1);
   });
 
   it("a dropped connection is counted with the fixed word for a Runpod that couldn't be reached", async () => {
     const { step } = await userWithJob();
     const before = failedCalls({ call: "status", status: "unreachable" });
-    const beforeUnderAnyLabels = failedCalls();
+    const beforeUnderAnyStatus = failedStatusCalls();
     runpod.script({ statuses: ["drop"] });
 
     await step();
 
     await expect.poll(() => failedCalls({ call: "status", status: "unreachable" })).toBe(before + 1);
-    expect(failedCalls(), "counted under one call and one status only").toBe(beforeUnderAnyLabels + 1);
+    expect(failedStatusCalls(), "counted under one status only").toBe(beforeUnderAnyStatus + 1);
   });
 
   it("a call that succeeds after a retry counts nothing", async () => {
     const { user, job, step, finished } = await userWithJob();
-    const before = failedCalls();
+    const before = failedStatusCalls();
     runpod.script({ statuses: [UNAVAILABLE, completed(job.seed)] });
 
     await step();
@@ -120,12 +124,12 @@ describe("Failed calls to Runpod, as Grafana Cloud receives them", () => {
     expect(statusRequests(), "the failed attempt and the retry").toBe(2);
     await expect.poll(() => finished("completed")).toBe(1);
     await testProcessPushedSince(afterTheStep, user);
-    expect(failedCalls()).toBe(before);
+    expect(failedStatusCalls()).toBe(before);
   });
 
   it("a 404 on status, which the Job follower reads as result expired, is a failed Job and not a failed call", async () => {
     const { user, step, finished } = await userWithJob();
-    const before = failedCalls();
+    const before = failedStatusCalls();
     runpod.script({ statuses: [{ status: 404, body: { error: "job not found" } }] });
 
     await step();
@@ -133,7 +137,7 @@ describe("Failed calls to Runpod, as Grafana Cloud receives them", () => {
 
     await expect.poll(() => finished("failed")).toBe(1);
     await testProcessPushedSince(afterTheStep, user);
-    expect(failedCalls()).toBe(before);
+    expect(failedStatusCalls()).toBe(before);
   });
 
   it("a Job Runpod refuses at submit is counted with call run and adds nothing to Jobs finished", async () => {

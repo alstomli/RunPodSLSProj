@@ -28,7 +28,7 @@ describe("a clean shutdown", () => {
     expect(() => recordJobFinished(userId, "completed")).not.toThrow();
     await stopMetrics();
     await new Promise((resolve) => setTimeout(resolve, 1000));
-    expect(pushesFromThisCopy(), "no push from the stopped copy, while the server process goes on pushing").toBe(pushesAtStop);
+    expect(pushesFromThisCopy(), "no push after the stop; the test server is another copy and goes on pushing").toBe(pushesAtStop);
     expect(finished()).toBe(1);
   });
 });
