@@ -75,7 +75,7 @@ export const METRICS = {
     name: "site.limit",
     kind: "gauge",
     unit: "",
-    description: "The Site limit: Jobs all Users together may create in 24 hours",
+    description: "The Site limit: the most Jobs Runpod may accept in any 24 hours from all Users together",
     namesUser: false,
     labels: {},
   },

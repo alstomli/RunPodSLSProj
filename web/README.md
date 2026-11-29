@@ -129,7 +129,8 @@ The Supabase project (local stack config and migrations) is not in this folder: 
 ## Metrics
 
 The app counts what happens to Jobs and pushes the counts to Grafana Cloud over OTLP/HTTP
-(`../docs/adr/0006-*.md`). Nothing else runs on the pod, and there is no metrics route.
+(`../docs/adr/0006-*.md`). Nothing else runs on the pod, there is no metrics route, and there is no local
+Prometheus or Grafana for development.
 
 | Metric (OTLP name) | In Grafana | Labels |
 |---|---|---|
@@ -227,8 +228,8 @@ Jobs can be refused while the panel still shows room. `test/dashboard.test.ts` d
 dashboard queries a name or label the app doesn't emit, or leaves a metric out, so a new or renamed metric needs the
 dashboard changed with it.
 
-- **A User appears by id only.** Only the counts of finished and refused Jobs name a User, by the User's id; no metric carries an email, a prompt, a Job id
-  or an Image id. To see who an id is, look it up in the Supabase dashboard (*Authentication → Users*).
+- **To see who a User id is**, look it up in the Supabase dashboard (*Authentication → Users*); the dashboard shows
+  Users by id only (see [Metrics](#metrics)).
 - **A deleted or banned User's id stays for up to 14 days.** Grafana Cloud keeps metrics for 14 days on the free plan and
   can't remove one User's history, so the id (with that User's counts) stays in the table and the charts until
   the 14 days pass.
@@ -249,8 +250,6 @@ The Grafana Cloud free plan, as its pricing page read on 2026-11-28:
   eye on the usage figures in Grafana Cloud as Users sign up.
 - 14 days of retention.
 - 3 Grafana users.
-
-There is no Grafana or Prometheus on the pod and no local one for development; the tests push to a fake Grafana Cloud.
 
 ## Container image
 
@@ -366,7 +365,7 @@ follow GitHub issue #51 to check them against the real site.
      holding the value of `OTEL_EXPORTER_OTLP_HEADERS` exactly as the tile gives it (it looks like
      `Authorization=Basic%20<token>`). The pod reads it as `{{ RUNPOD_SECRET_grafana_otlp_headers }}`.
    - The endpoint is not secret: it looks like `https://otlp-gateway-<region>.grafana.net/otlp` (it ends in `/otlp`; the app adds `/v1/metrics`).
-   - The protocol variable is not needed; the app always sends JSON over HTTP.
+   - The protocol variable is not needed (see [Metrics](#metrics)).
 9. **Set the two variables on the pod** (edit the pod from step 6 and restart it; both or neither, or the server refuses to start):
 
    | Variable | Value |
