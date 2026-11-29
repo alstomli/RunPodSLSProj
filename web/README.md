@@ -117,6 +117,7 @@ page the newest unfinished Job after a reload. Next's image optimizer is off
 - `lib/config.ts` configuration from the environment
 - `lib/metrics.ts` every metric's name, kind and allowed label values, and the functions the rest of the app records with
 - `test/` Vitest tests, the fake Runpod, the fake Grafana Cloud and test helpers; `test/container/` tests the Docker image; `test/smoke/` is the Playwright browser smoke test
+- `grafana/owner-dashboard.json` the Owner's Grafana dashboard (see [Monitoring](#monitoring))
 - `Dockerfile`, `.dockerignore` the container image (published by `../.github/workflows/web.yml`)
 
 The Supabase project (local stack config and migrations) is not in this folder: it is in
@@ -197,6 +198,46 @@ The image sets `NEXT_MANUAL_SIG_HANDLE=true`, which hands SIGTERM and SIGINT to 
 and exits, with the same exit codes as Next (143 and 130). Next's own handler would exit before the push arrived.
 The cost is that requests still in flight at that moment are cut off, where Next would have let them finish; a Job
 cut off before it reached Runpod is marked failed by the Job follower after 2 minutes, as after any other stop.
+
+## Monitoring
+
+The Owner's dashboard is `grafana/owner-dashboard.json`: import it into Grafana Cloud (steps 7 to 10 under
+[Deploying](#deploying-steps-only-the-owner-can-do)). It has six panels, top to bottom, and a **Data source**
+variable at the top that you point at the stack's Prometheus data source, so the file imports into any stack.
+
+| Panel | Shows |
+|---|---|
+| Jobs counted against the Site limit, last 24 hours | a gauge: the Jobs counted in the last 24 hours as a share of the Site limit (orange from 80%, red at 100%) |
+| Jobs finished over time, by outcome | stacked bars: completed, failed, cancelled |
+| Failed Jobs, by reason | stacked bars, one colour per `reason` |
+| Wait and run time, median and 95th percentile | four lines, for the whole site |
+| Users by id, Jobs in the chosen period | a table of finished, failed, cancelled and refused Jobs per User id, busiest first; the period is the time range at the top right |
+| Failed calls to Runpod, and failed Job follower runs | stacked bars |
+
+What is measured is listed under [Metrics](#metrics). The queries add counts across copies of the app and use `increase`
+and `rate`, so a restart (which resets a copy's counts to zero) doesn't distort them; the Site limit gauge takes the maximum of the two
+Site limit values. `test/dashboard.test.ts` derives each Prometheus name from `lib/metrics.ts` and fails when the
+dashboard queries a name or label the app doesn't emit, or leaves a metric out, so a new or renamed metric needs the
+dashboard changed with it.
+
+- **A User appears by id only.** Only the counts of finished and refused Jobs name a User, by the User's id; no metric carries an email, a prompt, a Job id
+  or an Image id. To see who an id is, look it up in the Supabase dashboard (*Authentication → Users*).
+- **A deleted or banned User's id stays for up to 14 days.** Grafana Cloud keeps metrics for 14 days on the free plan and
+  can't remove one User's history, so the id (with that User's counts) stays in the table and the charts until
+  the 14 days pass.
+- **Wait** is the time from Runpod accepting a Job until a Worker starts it, a Cold start included; the panel is called
+  Wait for that reason. Wait and run time come from Runpod's status replies (see [Metrics](#metrics)) and are for the whole
+  site, not per User.
+
+The Grafana Cloud free plan, as its pricing page read on 2026-11-28:
+
+- 10,000 active series. A series stays active for 20 minutes after its last data point. A User costs about 5 series
+  (see `../docs/adr/0006-*.md`), so roughly 2,000 Users fit. **What happens above 10,000 series is not documented**; keep an
+  eye on the usage figures in Grafana Cloud as Users sign up.
+- 14 days of retention.
+- 3 Grafana users.
+
+There is no Grafana or Prometheus on the pod and no local one for development; the tests push to a fake Grafana Cloud.
 
 ## Container image
 
@@ -298,6 +339,50 @@ real email address, password or key in this repository.
 
    The app is then at `https://<pod id>-3000.proxy.runpod.net`. Sign in with the User from step 3.
    If the pod's logs say `Missing environment variable(s): ...`, add that variable and restart.
+
+Monitoring is optional and stays off until steps 7 to 9 are done; the app works without it. Do them after step 6, then
+follow GitHub issue #51 to check them against the real site.
+
+7. **Create a Grafana Cloud stack** at [grafana.com](https://grafana.com) (the free plan is enough: see
+   [Monitoring](#monitoring) for its limits). Note which region you pick.
+8. **Generate the token and the headers.** In the stack, open the *OpenTelemetry* tile and click *Configure*.
+   Follow its instructions to generate an authentication token; it then shows the values for
+   `OTEL_EXPORTER_OTLP_PROTOCOL`, `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS`. The token is a secret:
+   keep it out of the repository and out of chat.
+   - **Headers value in a Runpod Secret**: Runpod console → *Secrets* → create a Secret, say `grafana_otlp_headers`,
+     holding the value of `OTEL_EXPORTER_OTLP_HEADERS` exactly as the tile gives it (it looks like
+     `Authorization=Basic%20<token>`). The pod reads it as `{{ RUNPOD_SECRET_grafana_otlp_headers }}`.
+   - The endpoint is not secret: it looks like `https://otlp-gateway-<region>.grafana.net/otlp` (it ends in `/otlp`; the app adds `/v1/metrics`).
+   - The protocol variable is not needed; the app always sends JSON over HTTP.
+9. **Set the two variables on the pod** (edit the pod from step 6 and restart it; both or neither, or the server refuses to start):
+
+   | Variable | Value |
+   |---|---|
+   | `OTEL_EXPORTER_OTLP_ENDPOINT` | the endpoint from the tile |
+   | `OTEL_EXPORTER_OTLP_HEADERS` | `{{ RUNPOD_SECRET_grafana_otlp_headers }}` (the Secret from step 8) |
+
+   The first push goes out one interval (60 seconds) after the server starts. If the pod's logs say
+   `Metrics: a push to Grafana Cloud failed`, check the endpoint and the token.
+10. **Import the dashboard**: in Grafana, *Dashboards → New → Import → Upload dashboard JSON file*, choose
+    `web/grafana/owner-dashboard.json`, and click *Import*. At the top of the dashboard, pick the stack's Prometheus data
+    source in the *Data source* list (named like `grafanacloud-<stack>-prom`). Make a Job on the site and wait a minute or two.
+
+    Grafana Cloud converts the app's OpenTelemetry names into Prometheus names, and the queries use the names worked out
+    from its documented rules. Some of those rules and behaviours are not confirmed by Grafana's documentation. Check
+    these panels first and, if one is empty or wrong, find the real name in *Explore* (type `job_` or `jobs_` in the
+    metric browser) and correct the dashboard file in a pull request:
+    - *Wait and run time*: the `_seconds` suffix on `job_wait_seconds_*` and `job_run_seconds_*` (Grafana's page states the suffix
+      rule but lists only the unit `By`; `s` becoming `seconds` rests on OpenTelemetry's table), and that a histogram arrives as the
+      ordinary `_bucket`, `_sum` and `_count` series with an `le` label (Grafana documents only exponential histograms, which the app doesn't send).
+    - *Jobs finished over time*, *Failed Jobs, by reason* and *Users by id*: whether the first increment of a new counter series
+      survives `increase()`. A User's first Job of each outcome (per copy of the app) may not be counted, and a User with exactly
+      one Job may show 0. Make one Job as a new User and compare the table with the Gallery.
+    - *Users by id*: the table joins four queries on `user_id`, so a User with no Job of one kind shows an empty cell, and the
+      *All Jobs* column that sorts the table sums the cells that have a number. Check the order is busiest first.
+    - Every panel: the metrics also carry `job`, `instance`, `service_name`, `service_instance_id` and possibly
+      `otel_scope_name` labels; the queries sum them away, so extra labels shouldn't matter.
+
+    The Wait and run time figures themselves rest on the assumption about Runpod's reply described under [Metrics](#metrics).
 
 Start and stop the pod by hand. A new image is published on every push to `main`; to run it,
 restart or redeploy the pod so it pulls `latest` again, or set the image to the new SHA tag.
