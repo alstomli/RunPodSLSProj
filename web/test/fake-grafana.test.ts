@@ -163,6 +163,19 @@ describe("fake Grafana Cloud", () => {
     expect(grafana.histogram("job.run")).toBeUndefined();
   });
 
+  it("lists the label names a metric's series carry, and none for a metric without labels", async () => {
+    await send(
+      push("copy-a", [
+        sum("jobs.finished", [{ labels: { "user.id": "u1", outcome: "completed" }, at: 1000, value: 1 }]),
+        histogram("job.wait", 1000, [1, 0, 0], 0.5),
+      ]),
+    );
+
+    expect(grafana.labelNames("jobs.finished")).toEqual(["outcome", "user.id"]);
+    expect(grafana.labelNames("job.wait")).toEqual([]);
+    expect(grafana.labelNames("job.run"), "a metric never pushed").toBeUndefined();
+  });
+
   it("can be told to answer with an error, keeping nothing", async () => {
     grafana.answerWith(503);
 

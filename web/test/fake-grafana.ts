@@ -153,6 +153,11 @@ export class FakeGrafana {
     };
   }
 
+  labelNames(metric: string): string[] | undefined {
+    const points = [...this.latest.values()].filter((point) => point.metric === metric);
+    return points.length ? [...new Set(points.flatMap((point) => Object.keys(point.labels)))].sort() : undefined;
+  }
+
   reportedAt(metric: string, labels: Labels = {}): number | undefined {
     const times = [...this.latest.values()]
       .filter((point) => point.metric === metric && matches(point.labels, labels))
