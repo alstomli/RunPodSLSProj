@@ -27,7 +27,32 @@ type Panel = {
   transformations?: { id?: string; options?: { renameByName?: Record<string, string> } }[];
 };
 
-type Target = { refId?: string; expr?: string; interval?: string; datasource?: { type?: string; uid?: string } };
+type Target = { refId?: string; expr?: string; interval?: string; instant?: boolean; datasource?: { type?: string; uid?: string } };
+
+const LONGEST_PUSH_GAP = "1h";
+
+function countOver(selector: string, window: string) {
+  return `last_over_time(${selector}[${window}]) - (last_over_time(${selector}[${LONGEST_PUSH_GAP}] offset ${window}) or last_over_time(${selector}[${window}]) * 0)`;
+}
+
+function compact(expr: string) {
+  return expr.replace(/\s/g, "");
+}
+
+function isCumulative(series: string) {
+  return series.endsWith("_total");
+}
+
+function countWindow(target: Target) {
+  return target.instant ? "$__range" : "$__interval";
+}
+
+function seriesCountedOtherwise(expr: string, window: string): string[] {
+  let rest = compact(expr);
+  const selectors = new Set([...rest.matchAll(/([a-zA-Z_:][a-zA-Z0-9_:]*)(\{[^}]*\})?/g)].filter((match) => isCumulative(match[1])).map((match) => match[0]));
+  for (const selector of selectors) rest = rest.split(compact(countOver(selector, window))).join("");
+  return [...new Set([...rest.matchAll(/[a-zA-Z_:][a-zA-Z0-9_:]*/g)].map((match) => match[0]).filter(isCumulative))];
+}
 
 function prometheusName(otlpName: string) {
   return otlpName.replace(/[.-]/g, "_");
@@ -109,6 +134,9 @@ function problemsWith(dashboard: Dashboard): string[] {
         queried.add(name);
         for (const label of allowedLabels(definition, name)) allowed.add(label);
         for (const [label, list] of labelValues(definition)) values.set(label, list);
+      }
+      for (const series of seriesCountedOtherwise(target.expr ?? "", countWindow(target))) {
+        problems.push(`panel "${title}" counts ${series} other than as its value at the end of ${countWindow(target)} minus its value at the start`);
       }
       for (const label of labels) {
         if (!allowed.has(label)) problems.push(`panel "${title}" uses the label ${label}, which the app doesn't emit`);
@@ -204,12 +232,35 @@ describe("the Owner's dashboard", () => {
     expect(columns.map(({ title }) => String(title).toLowerCase())).toEqual(columns.map(({ holds }) => holds));
   });
 
-  it("gives every query over $__rate_interval a Min step of the push interval, so its window holds several pushes", () => {
-    const overRateInterval = targets().filter((target) => target.expr?.includes("$__rate_interval"));
-    expect(overRateInterval).not.toHaveLength(0);
-    for (const target of overRateInterval) {
+  it("counts each bar over exactly its own step, with a Min step of the push interval, so one event lands in one bar", () => {
+    const bars = (load().panels ?? []).filter((panel) => panel.type === "timeseries" && (panel.targets ?? []).some((target) => parseQuery(target.expr ?? "").names.some(isCumulative)));
+    expect(bars.map((panel) => panel.title)).toEqual(["Jobs finished over time, by outcome", "Failed Jobs, by reason", "Failed calls to Runpod, and failed Job follower runs"]);
+    for (const target of bars.flatMap((panel) => panel.targets ?? [])) {
+      expect(target.instant, `${target.expr} is a range query`).toBeFalsy();
       expect(durationMs(target.interval), `Min step of ${target.expr}`).toBe(DEFAULT_PUSH_INTERVAL_MS);
     }
+  });
+
+  it("counts the per-User table over the whole chosen period, as one value per User", () => {
+    const table = load().panels?.find((panel) => panel.type === "table");
+    expect(table?.targets).toHaveLength(4);
+    for (const target of table?.targets ?? []) expect(target.instant, `${target.expr} is an instant query`).toBe(true);
+  });
+
+  it("fails on a count taken with increase(), which misses the first count of a new series", () => {
+    const dashboard = load();
+    const target = dashboard.panels?.flatMap((panel) => panel.targets ?? []).find((query) => query.expr?.includes('outcome="completed"'));
+    if (!target) throw new Error("no query for completed Jobs");
+    target.expr = 'sum by (user_id) (increase(jobs_finished_total{outcome="completed"}[$__range]))';
+    expect(problemsWith(dashboard).join("\n")).toContain("counts jobs_finished_total other than as its value at the end of $__range minus its value at the start");
+  });
+
+  it("fails on a bar that looks back further than its own step, which would show one event in several bars", () => {
+    const dashboard = load();
+    const target = dashboard.panels?.flatMap((panel) => panel.targets ?? []).find((query) => !query.instant && query.expr?.includes("jobs_finished_total"));
+    if (!target?.expr) throw new Error("no bar of Jobs finished");
+    target.expr = target.expr.replaceAll("$__interval", "$__rate_interval");
+    expect(problemsWith(dashboard).join("\n")).toContain("counts jobs_finished_total other than as its value at the end of $__interval");
   });
 
   it("fails on a metric name the app doesn't emit", () => {
