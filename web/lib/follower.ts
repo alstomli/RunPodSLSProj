@@ -11,7 +11,7 @@ import {
 } from "./metrics";
 import { deleteExpiredImages, pruneCountedJobs, type RetentionOptions } from "./retention";
 import { serviceClient } from "./service-client";
-import { runpodClient, RunpodError, type Runpod, type RunpodJob, type RunpodStatus } from "./runpod";
+import { RESULT_EXPIRED_ON_RUNPOD, runpodClient, type Runpod, type RunpodJob, type RunpodStatus } from "./runpod";
 import { errorMessage, field } from "./utils/unknown";
 
 export type ProcessOptions = RetentionOptions;
@@ -123,16 +123,12 @@ const OUTCOMES: { [S in RunpodStatus]: (job: RunpodJob) => Outcome } = {
 async function followJob(service: SupabaseClient, runpod: Runpod, row: ImageRow) {
   let outcome: Outcome;
   let times: JobTimes = {};
-  try {
-    const job = await runpod.status(row.runpod_job_id!);
+  const job = await runpod.status(row.runpod_job_id!);
+  if (job === RESULT_EXPIRED_ON_RUNPOD) {
+    outcome = { status: "failed", reason: RESULT_EXPIRED, failureReason: "result_expired" };
+  } else {
     outcome = OUTCOMES[job.status](job);
     times = { waitSeconds: job.waitSeconds, runSeconds: job.runSeconds };
-  } catch (error) {
-    if (error instanceof RunpodError && error.status === 404) {
-      outcome = { status: "failed", reason: RESULT_EXPIRED, failureReason: "result_expired" };
-    } else {
-      throw error;
-    }
   }
   if (await record(service, row, outcome)) recordJobTimes(times);
 }
