@@ -115,29 +115,28 @@ async function checkImageIsPublished(settings) {
   if (!manifest.ok) throw new DeployError(`Docker Hub answered ${manifest.status} to ${label}`);
 }
 
-function startedAfter(pod, startedBeforeChange) {
-  const started = Date.parse(pod.startedAt ?? "");
-  const before = Date.parse(startedBeforeChange ?? "");
-  return Number.isFinite(started) && (!Number.isFinite(before) || started > before);
+function startedAfter(pod, changedAtMs) {
+  const uptimeSeconds = pod.runtime?.uptime;
+  return Number.isInteger(uptimeSeconds) && uptimeSeconds >= 0 && uptimeSeconds * 1000 <= Date.now() - changedAtMs;
 }
 
-function runsNewContainer(pod, settings, startedBeforeChange) {
-  return pod.image === settings.image && pod.status === "RUNNING" && startedAfter(pod, startedBeforeChange);
+function runsNewContainer(pod, settings, changedAtMs) {
+  return pod.image === settings.image && pod.status === "RUNNING" && startedAfter(pod, changedAtMs);
 }
 
-function describeState(pod, startedBeforeChange) {
-  return pod.status === "RUNNING" && !startedAfter(pod, startedBeforeChange)
-    ? `${pod.status} on the container started at ${pod.startedAt}`
+function describeState(pod, changedAtMs) {
+  return pod.status === "RUNNING" && !startedAfter(pod, changedAtMs)
+    ? `${pod.status}, in a container up since before the change`
     : pod.status;
 }
 
-async function waitUntilNewContainerRuns(settings, startedBeforeChange) {
+async function waitUntilNewContainerRuns(settings, changedAtMs) {
   const deadline = Date.now() + settings.startLimitMs;
   for (;;) {
     const pod = await askRunpodForPod(settings, "GET");
-    if (runsNewContainer(pod, settings, startedBeforeChange)) return;
+    if (runsNewContainer(pod, settings, changedAtMs)) return;
     if (pod.status === "ERROR") throw new DeployError("the pod reached ERROR after its image was changed; see its logs in the Runpod console");
-    const state = describeState(pod, startedBeforeChange);
+    const state = describeState(pod, changedAtMs);
     if (Date.now() >= deadline) {
       throw new DeployError(`the pod wasn't RUNNING within ${settings.startLimitMs / MILLISECONDS_PER_SECOND} s (last status ${state})`);
     }
@@ -197,8 +196,9 @@ async function deploy(settings) {
     });
   }
   log(`Changing the pod's image from ${pod.image} to ${settings.image}.`);
+  const changedAtMs = Date.now();
   await askRunpodForPod(settings, "PATCH", { image: settings.image });
-  await waitUntilNewContainerRuns(settings, pod.startedAt);
+  await waitUntilNewContainerRuns(settings, changedAtMs);
   await waitUntilAppAnswers(settings);
   return summary({ heading: "Deploy web", replaced: pod.image, deployed: settings.image });
 }

@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { FakeDockerHub } from "./fake-dockerhub";
-import { FakeRunpodPods, STARTED_BEFORE_PATCH, TEST_POD } from "./fake-runpod-pods";
+import { FakeRunpodPods, TEST_POD } from "./fake-runpod-pods";
 
 const script = path.resolve(__dirname, "..", "scripts", "deploy-web.mjs");
 
@@ -119,7 +119,7 @@ describe("Deploy web", () => {
 
     expect(run.status).toBe(1);
     expect(fake.siteRequests, "the old container would answer the sign-in check").toEqual([]);
-    expect(run.stderr).toContain(`the pod wasn't RUNNING within 0.1 s (last status RUNNING on the container started at ${STARTED_BEFORE_PATCH})`);
+    expect(run.stderr).toContain(`the pod wasn't RUNNING within 0.1 s (last status RUNNING, in a container up since before the change)`);
   });
 
   it("fails when the pod isn't running again within the limit", async () => {
