@@ -2,9 +2,16 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { UNFINISHED_STATUSES } from "./image-view";
 import { IMAGES_BUCKET, IMAGES_TABLE, imageFilePath, type ImageRow } from "./images";
+import {
+  recordFollowerRunFailed,
+  recordJobFinished,
+  recordJobTimes,
+  type FailureReason,
+  type JobTimes,
+} from "./metrics";
 import { deleteExpiredImages, pruneCountedJobs, type RetentionOptions } from "./retention";
 import { serviceClient } from "./service-client";
-import { runpodClient, RunpodError, type Runpod, type RunpodJob, type RunpodStatus } from "./runpod";
+import { RESULT_EXPIRED_ON_RUNPOD, runpodClient, type Runpod, type RunpodJob, type RunpodStatus } from "./runpod";
 import { errorMessage, field } from "./utils/unknown";
 
 export type ProcessOptions = RetentionOptions;
@@ -16,28 +23,54 @@ export const NEVER_SENT_AFTER_MS = 2 * 60_000;
 export const NEVER_REACHED_RUNPOD = "The Job never reached Runpod (the server stopped before sending it). Try again.";
 
 export async function processPendingJobs(options: ProcessOptions = {}): Promise<void> {
+  let everyJobFollowed = false;
+  try {
+    everyJobFollowed = await followPendingJobs(options);
+  } finally {
+    if (!everyJobFollowed) recordFollowerRunFailed();
+  }
+}
+
+async function followPendingJobs(options: ProcessOptions): Promise<boolean> {
   const service = serviceClient();
   await failJobsThatNeverReachedRunpod(service, options);
   await deleteExpiredImages(service, options);
   await pruneCountedJobs(service, options);
 
-  let query = service
-    .from(IMAGES_TABLE)
-    .select()
-    .in("status", UNFINISHED_STATUSES)
-    .not("runpod_job_id", "is", null)
-    .order("created_at", { ascending: true });
-  if (options.userId) query = query.eq("user_id", options.userId);
-  const { data: rows, error } = await query.overrideTypes<ImageRow[], { merge: false }>();
-  if (error) throw new Error(`Couldn't list unfinished Jobs: ${error.message}`);
-
+  const rows = await listUnfinishedJobs(service, options);
   const runpod = runpodClient();
-  for (const row of rows ?? []) {
+  let everyJobFollowed = true;
+  for (const row of rows) {
     try {
       await followJob(service, runpod, row);
     } catch (error) {
+      everyJobFollowed = false;
       console.error(`Job follower: Image ${row.id} (Runpod Job ${row.runpod_job_id}): ${errorMessage(error)}`);
     }
+  }
+  return everyJobFollowed;
+}
+
+const UNFINISHED_JOBS_PER_PAGE = 500;
+
+async function listUnfinishedJobs(service: SupabaseClient, { userId }: ProcessOptions): Promise<ImageRow[]> {
+  const rows: ImageRow[] = [];
+  for (;;) {
+    let query = service
+      .from(IMAGES_TABLE)
+      .select()
+      .in("status", UNFINISHED_STATUSES)
+      .not("runpod_job_id", "is", null)
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(UNFINISHED_JOBS_PER_PAGE);
+    if (userId) query = query.eq("user_id", userId);
+    const last = rows.at(-1);
+    if (last) query = query.or(`created_at.lt."${last.created_at}",and(created_at.eq."${last.created_at}",id.lt.${last.id})`);
+    const { data: page, error } = await query.overrideTypes<ImageRow[], { merge: false }>();
+    if (error) throw new Error(`Couldn't list unfinished Jobs: ${error.message}`);
+    rows.push(...page);
+    if (page.length < UNFINISHED_JOBS_PER_PAGE) return rows;
   }
 }
 
@@ -49,68 +82,87 @@ async function failJobsThatNeverReachedRunpod(service: SupabaseClient, { userId,
     .is("runpod_job_id", null)
     .lt("created_at", new Date(now - NEVER_SENT_AFTER_MS).toISOString());
   if (userId) update = update.eq("user_id", userId);
-  const { error } = await update;
-  if (error) console.error(`Job follower: couldn't fail Jobs that never reached Runpod: ${error.message}`);
+  const { data: failedByThisRun, error } = await update
+    .select("user_id")
+    .overrideTypes<Pick<ImageRow, "user_id">[], { merge: false }>();
+  if (error) {
+    console.error(`Job follower: couldn't fail Jobs that never reached Runpod: ${error.message}`);
+    return;
+  }
+  for (const row of failedByThisRun) recordJobFinished(row.user_id, "failed", "never_reached_runpod");
 }
 
 type Outcome =
   | { status: "in_queue" | "in_progress" }
   | { status: "completed"; png: Buffer }
-  | { status: "failed" | "cancelled"; reason: string };
+  | { status: "failed"; reason: string; failureReason: FailureReason }
+  | { status: "cancelled"; reason: string };
 
 const OUTCOMES: { [S in RunpodStatus]: (job: RunpodJob) => Outcome } = {
   IN_QUEUE: () => ({ status: "in_queue" }),
   IN_PROGRESS: () => ({ status: "in_progress" }),
   COMPLETED: (job) => {
     const workerError = reasonFrom(field(job.output, "error"));
-    if (workerError) return { status: "failed", reason: workerError };
+    if (workerError) return { status: "failed", reason: workerError, failureReason: "worker_error" };
     const png = imageFrom(job.output);
-    if (!png) return { status: "failed", reason: "The Worker finished but sent no image." };
+    if (!png) return { status: "failed", reason: "The Worker finished but sent no image.", failureReason: "worker_error" };
     return { status: "completed", png };
   },
-  FAILED: (job) => ({ status: "failed", reason: reasonFrom(job.error) ?? "The Job failed on Runpod." }),
+  FAILED: (job) => ({
+    status: "failed",
+    reason: reasonFrom(job.error) ?? "The Job failed on Runpod.",
+    failureReason: "failed_on_runpod",
+  }),
   CANCELLED: (job) => ({ status: "cancelled", reason: reasonFrom(job.error) ?? "The Job was cancelled." }),
   TIMED_OUT: (job) => {
     const reason = reasonFrom(job.error);
-    return { status: "failed", reason: `The Job timed out on Runpod${reason ? `: ${reason}` : "."}` };
+    return { status: "failed", reason: `The Job timed out on Runpod${reason ? `: ${reason}` : "."}`, failureReason: "timed_out" };
   },
 };
 
 async function followJob(service: SupabaseClient, runpod: Runpod, row: ImageRow) {
   let outcome: Outcome;
-  try {
-    const job = await runpod.status(row.runpod_job_id!);
+  let times: JobTimes = {};
+  const job = await runpod.status(row.runpod_job_id!);
+  if (job === RESULT_EXPIRED_ON_RUNPOD) {
+    outcome = { status: "failed", reason: RESULT_EXPIRED, failureReason: "result_expired" };
+  } else {
     outcome = OUTCOMES[job.status](job);
-  } catch (error) {
-    if (error instanceof RunpodError && error.status === 404) {
-      outcome = { status: "failed", reason: RESULT_EXPIRED };
-    } else {
-      throw error;
-    }
+    times = { waitSeconds: job.waitSeconds, runSeconds: job.runSeconds };
   }
-  await record(service, row, outcome);
+  if (await record(service, row, outcome)) recordJobTimes(times);
 }
 
-async function record(service: SupabaseClient, row: ImageRow, outcome: Outcome) {
+async function record(service: SupabaseClient, row: ImageRow, outcome: Outcome): Promise<boolean> {
   const finishedAt = () => new Date().toISOString();
   switch (outcome.status) {
     case "in_queue":
     case "in_progress":
       if (outcome.status !== row.status) await updateUnfinished(service, row, { status: outcome.status });
-      return;
+      return false;
     case "completed": {
       const path = imageFilePath(row.user_id, row.id);
       const upload = await service.storage
         .from(IMAGES_BUCKET)
         .upload(path, outcome.png, { contentType: "image/png", upsert: true });
       if (upload.error) throw new Error(`Couldn't store the PNG: ${upload.error.message}`);
-      await updateUnfinished(service, row, { status: "completed", file_path: path, error: null, finished_at: finishedAt() });
-      return;
+      const changes = { status: "completed", file_path: path, error: null, finished_at: finishedAt() } as const;
+      if (!(await updateUnfinished(service, row, changes))) return false;
+      recordJobFinished(row.user_id, "completed");
+      return true;
     }
-    case "failed":
-    case "cancelled":
-      await updateUnfinished(service, row, { status: outcome.status, error: outcome.reason, finished_at: finishedAt() });
-      return;
+    case "failed": {
+      const changes = { status: outcome.status, error: outcome.reason, finished_at: finishedAt() };
+      if (!(await updateUnfinished(service, row, changes))) return false;
+      recordJobFinished(row.user_id, "failed", outcome.failureReason);
+      return true;
+    }
+    case "cancelled": {
+      const changes = { status: outcome.status, error: outcome.reason, finished_at: finishedAt() };
+      if (!(await updateUnfinished(service, row, changes))) return false;
+      recordJobFinished(row.user_id, "cancelled");
+      return true;
+    }
   }
 }
 
@@ -139,8 +191,15 @@ function imageFrom(output: unknown): Buffer | null {
 }
 
 async function updateUnfinished(service: SupabaseClient, row: ImageRow, changes: Partial<ImageRow>) {
-  const { error } = await service.from(IMAGES_TABLE).update(changes).eq("id", row.id).in("status", UNFINISHED_STATUSES);
+  const { data: changed, error } = await service
+    .from(IMAGES_TABLE)
+    .update(changes)
+    .eq("id", row.id)
+    .in("status", UNFINISHED_STATUSES)
+    .select("id")
+    .overrideTypes<Pick<ImageRow, "id">[], { merge: false }>();
   if (error) throw new Error(`Couldn't update the row: ${error.message}`);
+  return changed.length > 0;
 }
 
 export const FOLLOW_INTERVAL_MS = 3000;

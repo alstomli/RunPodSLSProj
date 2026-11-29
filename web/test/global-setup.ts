@@ -4,6 +4,7 @@ import net from "node:net";
 import path from "node:path";
 import type { TestProject } from "vitest/node";
 import { LOCAL_SITE_LIMIT } from "../scripts/local-site-limit.mjs";
+import { TEST_GRAFANA } from "./fake-grafana";
 
 const web = path.resolve(__dirname, "..");
 const database = path.resolve(web, "..", "database");
@@ -14,6 +15,8 @@ const distDir = ".next-test";
 export const TEST_RUNPOD = { apiKey: "test-runpod-key", endpointId: "test-endpoint" };
 
 export { LOCAL_SITE_LIMIT };
+
+export const TEST_PUSH_INTERVAL_MS = 200;
 
 export const START_STACK_COMMAND = "npm run supabase -- start";
 
@@ -85,6 +88,7 @@ export default async function setup(project: TestProject) {
   const stack = ensureStack();
 
   const runpodPort = await freePort();
+  const grafanaPort = await freePort();
   const appPort = await freePort();
   const appUrl = `http://127.0.0.1:${appPort}`;
 
@@ -97,6 +101,9 @@ export default async function setup(project: TestProject) {
     RUNPOD_API_BASE: `http://127.0.0.1:${runpodPort}`,
     JOB_FOLLOWER: "off",
     SITE_LIMIT: String(LOCAL_SITE_LIMIT),
+    OTEL_EXPORTER_OTLP_ENDPOINT: `http://127.0.0.1:${grafanaPort}/otlp`,
+    OTEL_EXPORTER_OTLP_HEADERS: `Authorization=${encodeURIComponent(TEST_GRAFANA.authorization)}`,
+    METRICS_PUSH_INTERVAL_MS: String(TEST_PUSH_INTERVAL_MS),
   };
 
   fs.mkdirSync(path.join(web, distDir), { recursive: true });
@@ -118,6 +125,7 @@ export default async function setup(project: TestProject) {
 
   project.provide("appUrl", appUrl);
   project.provide("runpodPort", runpodPort);
+  project.provide("grafanaPort", grafanaPort);
   project.provide("env", env);
 
   return () => {
@@ -130,6 +138,7 @@ declare module "vitest" {
   export interface ProvidedContext {
     appUrl: string;
     runpodPort: number;
+    grafanaPort: number;
     env: Record<string, string>;
   }
 }

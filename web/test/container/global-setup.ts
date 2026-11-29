@@ -88,6 +88,7 @@ export default async function setup(project: TestProject) {
   project.provide("appUrl", appUrl);
   project.provide("env", env);
   project.provide("image", image);
+  project.provide("containerEnv", containerEnv);
 
   return () => {
     docker(["logs", container], { log: path.join(logDir, "container.log") });
@@ -98,5 +99,6 @@ export default async function setup(project: TestProject) {
 declare module "vitest" {
   export interface ProvidedContext {
     image: string;
+    containerEnv: Record<string, string>;
   }
 }

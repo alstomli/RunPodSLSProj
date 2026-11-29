@@ -40,6 +40,23 @@ export function refusalMessage(limit: LimitName, { userLimit }: Pick<JobLimits, 
     : `You've reached the User limit of ${userLimit} Jobs in 24 hours.`;
 }
 
+const SITE_LIMIT_WINDOW_MS = 24 * 60 * 60_000;
+
+const COUNT_TIME_LIMIT_MS = 5000;
+
+export async function jobsCountedAgainstSiteLimit(now = Date.now()): Promise<number> {
+  const { count, error } = await serviceClient()
+    .from(COUNTED_JOBS_TABLE)
+    .select("*", { count: "exact", head: true })
+    .eq("refused", false)
+    .gt("created_at", new Date(now - SITE_LIMIT_WINDOW_MS).toISOString())
+    .abortSignal(AbortSignal.timeout(COUNT_TIME_LIMIT_MS));
+  if (error || count === null) {
+    throw new Error(`Couldn't count the Jobs against the Site limit: ${error?.message || "no count came back"}`);
+  }
+  return count;
+}
+
 export async function publishJobLimits({ userLimit, siteLimit }: JobLimits) {
   const { error } = await serviceClient()
     .from(JOB_LIMITS_TABLE)

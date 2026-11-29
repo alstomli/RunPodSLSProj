@@ -5,7 +5,7 @@ The web frontend for the FLUX.1-dev Endpoint: sign in, make Images, keep a Galle
 Users, Image records and PNG files live in Supabase (see `../docs/adr/0001-*.md`); the Supabase
 project's configuration and migrations are in [`../database/`](../database/README.md).
 
-Needs Node 20 or newer and Docker (for the local Supabase stack).
+Needs Node 22.15 or newer (the OpenTelemetry packages that push the metrics require it) and Docker (for the local Supabase stack).
 
 ## Configuration
 
@@ -16,12 +16,20 @@ Nothing is baked in at build time, and the browser never talks to Supabase or Ru
 |---|---|
 | `SUPABASE_URL` | The Supabase project's URL |
 | `SUPABASE_ANON_KEY` | The Supabase anon key |
-| `SUPABASE_SERVICE_ROLE_KEY` | The Supabase service key (the Job follower uses it, the server once at start to store the limits below, and the Jobs route to record Runpod's refusal of a Job) |
+| `SUPABASE_SERVICE_ROLE_KEY` | The Supabase service key (the Job follower uses it, the server once at start to store the limits below, the Jobs route to record Runpod's refusal of a Job, and the metrics to count the Jobs that count against the Site limit) |
 | `RUNPOD_API_KEY` | The Runpod API key |
 | `RUNPOD_ENDPOINT_ID` | The Endpoint to send Jobs to |
 | `RUNPOD_API_BASE` | Optional. Overrides `https://api.runpod.ai/v2/<endpoint id>` |
 | `USER_LIMIT` | Optional, default `20`. The User limit: the most Jobs one User may have counted in any 24 hours |
 | `SITE_LIMIT` | Optional, default `200`. The Site limit: the most Jobs all Users together may have counted in any 24 hours |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Optional. Grafana Cloud's OTLP endpoint, as the stack's OpenTelemetry tile gives it (it ends in `/otlp`; the app adds `/v1/metrics`) |
+| `OTEL_EXPORTER_OTLP_HEADERS` | Optional. The headers that hold the Grafana Cloud credentials, as the same tile gives them (`Authorization=Basic%20<token>`). A secret |
+| `METRICS_PUSH_INTERVAL_MS` | Optional, default `60000`. How often the metrics are pushed, in milliseconds |
+
+Metrics are on when both `OTEL_EXPORTER_OTLP_*` variables are set and off when neither is: the server then sends
+nothing and behaves as it did before metrics existed. With exactly one set, the server refuses to start and names
+the missing one, as it does for an endpoint that isn't an http or https URL and for a push interval that isn't a
+positive whole number. See [Metrics](#metrics).
 
 A limit that isn't a positive whole number stops the server from starting. A Job counts from the moment it is
 stored, whether it is later cancelled, fails or completes, and even after its Image is deleted; it stops counting
@@ -88,6 +96,8 @@ These differ from, or go beyond, spec #2. They were reviewed and kept; please do
 - **Test seams in the app.** `GET /api/me` exists for the container test (proves the server acts
   as the User). `processPendingJobs({ userId, now })` lets tests step (and clean up) only their own Jobs
   and move the clock; a clean-up test must always pass `userId`, since the stack is shared. `JOB_FOLLOWER=off` turns the follower's timer off.
+  `METRICS_PUSH_INTERVAL_MS` shortens the wait between pushes of the metrics, so a test sees a count a moment after it changes;
+  a deployment leaves it unset.
 - **Uploads come before the saved-once update.** The follower uploads the PNG (`upsert: true`)
   and then marks the row completed only if it is still unfinished. Two copies racing may both
   upload, but to the same path, so there is still one file per Image and one completed row.
@@ -95,7 +105,10 @@ These differ from, or go beyond, spec #2. They were reviewed and kept; please do
 Beyond the spec: a Job's row is stored before it is submitted, and the User's own session records
 the Runpod Job id (row-level security allows exactly that, once). Runpod's refusal is recorded with the
 service key, since a refused Job stops counting against the limits. A Job that still has no Runpod
-id after 2 minutes is marked failed ("never reached Runpod"). `GET /api/jobs/current` gives the
+id after 2 minutes is marked failed ("never reached Runpod"). Each Job follower run follows every
+unfinished Job, newest first, so the Jobs Users are waiting on go before old ones. It reads them in pages
+(the database answers at most 1,000 rows a request), each page starting after the last row read rather
+than at an offset, so a Job another copy finishes meanwhile can't push one out of the list. `GET /api/jobs/current` gives the
 page the newest unfinished Job after a reload. Next's image optimizer is off
 (`images.unoptimized`), so `/_next/image` can never serve a User's file.
 
@@ -105,11 +118,138 @@ page the newest unfinished Job after a reload. Next's image optimizer is off
 - `proxy.ts` turns away visitors who aren't signed in (401 for `/api/*`, redirect to `/sign-in` for pages)
 - `lib/session.ts` the visitor's Supabase session; the server acts as that User
 - `lib/config.ts` configuration from the environment
-- `test/` Vitest tests, the fake Runpod and test helpers; `test/container/` tests the Docker image; `test/smoke/` is the Playwright browser smoke test
+- `lib/metrics.ts` every metric's name, kind and allowed label values, and the functions the rest of the app records with
+- `test/` Vitest tests, the fake Runpod, the fake Grafana Cloud and test helpers; `test/container/` tests the Docker image; `test/smoke/` is the Playwright browser smoke test
+- `grafana/owner-dashboard.json` the Owner's Grafana dashboard (see [Monitoring](#monitoring))
 - `Dockerfile`, `.dockerignore` the container image (published by `../.github/workflows/web.yml`)
 
 The Supabase project (local stack config and migrations) is not in this folder: it is in
 `../database/`, and the `supabase` script in `package.json` points the CLI there.
+
+## Metrics
+
+The app counts what happens to Jobs and pushes the counts to Grafana Cloud over OTLP/HTTP
+(`../docs/adr/0006-*.md`). Nothing else runs on the pod, there is no metrics route, and there is no local
+Prometheus or Grafana for development.
+
+| Metric (OTLP name) | In Grafana | Labels |
+|---|---|---|
+| `jobs.finished` | `jobs_finished_total` | `user_id`; `outcome`: `completed`, `failed`, `cancelled`; `reason` (failed only) |
+| `jobs.refused` | `jobs_refused_total` | `user_id`; `limit`: `user`, `site` |
+| `job.wait` (histogram, seconds) | `job_wait_seconds_bucket`, `_sum`, `_count` | none |
+| `job.run` (histogram, seconds) | `job_run_seconds_bucket`, `_sum`, `_count` | none |
+| `site.jobs.counted` | `site_jobs_counted` | none |
+| `site.limit` | `site_limit` | none |
+| `runpod.calls.failed` | `runpod_calls_failed_total` | `call`: `run`, `status`, `cancel`; `status`: the HTTP status Runpod sent (`503`), or `unreachable` |
+| `follower.runs.failed` | `follower_runs_failed_total` | none |
+
+- `site.jobs.counted` and `site.limit` are gauges: the Jobs counted against the Site limit in the last 24 hours, and the
+  configured Site limit. Every copy of the app reads both when a push is collected, so dashboard queries take the
+  maximum across instances. The count is read from the database with the service key (Jobs Runpod refused left out,
+  as when the limit is enforced). If the read fails, or takes longer than 5 seconds (or than the push interval, if
+  that is shorter), that push goes out without `site.jobs.counted`; a failed read is logged like a failed push.
+- A Job is counted once, when the Job follower marks it finished, by the copy of the app whose update changed the row.
+  A Job that Runpod refuses at submit is not a finished Job.
+- A Job turned away by the User limit or the Site limit is counted as refused where the Jobs route answers 429,
+  and is not a finished Job.
+- Wait and run time are recorded when a Job is counted as finished, whatever its outcome, from `delayTime` and
+  `executionTime` in Runpod's last `/status` reply, in buckets from 1 second to 10 minutes. A figure the reply
+  lacks, or one that isn't a number of zero or more, records nothing. Neither carries a User id.
+- What Runpod's documentation settles about those two fields, read 2026-11-28 without calling the real Endpoint:
+  the names, which appear in the example `COMPLETED` replies of `/status` and `/runsync`
+  (<https://docs.runpod.io/serverless/endpoints/operation-reference>). It states no unit: milliseconds is inferred
+  from the examples (`"delayTime": 31618, "executionTime": 1437`) and held in one constant in `lib/runpod.ts`. It
+  doesn't define what they time: that `delayTime` is the Wait is inferred from the console's "Delay time", the
+  time from entering the queue until a Worker picks the request up, a Cold start included
+  (<https://docs.runpod.io/serverless/endpoints/job-states>). It shows no failed, cancelled or timed-out reply, so
+  whether those carry the fields is unknown. The Owner's check against the real site should compare one real
+  reply with these three assumptions.
+- A call to Runpod is counted in `runpod.calls.failed` once, when it ends in an error after its retries; a call that
+  succeeds on a retry counts nothing. The `status` label is the number Runpod answered with, never text from the
+  error: `unreachable` means no answer came (connection refused or dropped, or no reply within 60 seconds), and
+  `other` stands for a number outside 100 to 599. A 2xx reply that isn't JSON is counted under its 2xx status.
+- Two things are deliberately not failed calls. A 404 on `status` is Runpod's normal answer for a Job whose result
+  expired: the Job follower marks that Job failed, so it shows in `jobs.finished`. A 2xx reply the app can't use
+  (no Job id from `run`, an unknown Job status) is only logged.
+- A Job that Runpod refuses at submit adds one to `runpod.calls.failed` with `call="run"` and nothing to
+  `jobs.finished`. Submit and cancel failures are counted by the server; `status` failures by the Job follower.
+- `follower.runs.failed` gains one for each Job follower run that threw (for example the list of unfinished Jobs
+  couldn't be read) or that left at least one Job unfollowed, however many Jobs that was. A run whose clean-up
+  steps (Jobs that never reached Runpod, expired Images, old Job counts) failed is logged and not counted.
+- A User appears by id only. No metric carries an email, a prompt, a Job id or an Image id.
+- Each running copy of the app sends its own random instance id (`service.instance.id`, the `instance` label in
+  Grafana) under the service name `runpodslsproj-web` (the `job` label). Counts restart from zero with the server,
+  so dashboard queries use `increase` or `rate` and add across instances.
+- The app pushes once per interval and once more when it is stopped cleanly (SIGTERM or SIGINT), waiting at most
+  5 seconds for that last push. A crash or a killed pod loses up to one interval.
+- A failed push never fails a request or a Job follower run. It is logged as `Metrics: ...`, at most once every 10 minutes.
+- Only `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS` switch metrics on. The tile's
+  `OTEL_EXPORTER_OTLP_PROTOCOL` has no effect: the app always sends JSON over HTTP.
+- `npm run dev:local` and the smoke test remove the two variables from what they pass on, so a developer's shell
+  can't make a local run push to a real stack. The tests push to a fake Grafana Cloud (`test/fake-grafana.ts`).
+
+A failed Job carries one `reason`, chosen by the Job follower from this list and never taken from the error's text:
+
+| `reason` | The Job follower saw |
+|---|---|
+| `worker_error` | Runpod reports `COMPLETED` with an error from the Worker, or with no image |
+| `failed_on_runpod` | Runpod reports `FAILED` |
+| `timed_out` | Runpod reports `TIMED_OUT` |
+| `result_expired` | Runpod answers 404 for the Job |
+| `never_reached_runpod` | a Job still unsent 2 minutes after it was created |
+
+The image sets `NEXT_MANUAL_SIG_HANDLE=true`, which hands SIGTERM and SIGINT to the app: it makes the last push
+and exits, with the same exit codes as Next (143 and 130). Next's own handler would exit before the push arrived.
+The cost is that requests still in flight at that moment are cut off, where Next would have let them finish; a Job
+cut off before it reached Runpod is marked failed by the Job follower after 2 minutes, as after any other stop.
+
+## Monitoring
+
+The Owner's dashboard is `grafana/owner-dashboard.json`: import it into Grafana Cloud (steps 7 to 10 under
+[Deploying](#deploying-steps-only-the-owner-can-do)). It has six panels, top to bottom, and a **Data source**
+variable at the top that you point at the stack's Prometheus data source, so the file imports into any stack.
+
+| Panel | Shows |
+|---|---|
+| Jobs counted against the Site limit, last 24 hours | three numbers: the Jobs counted in the last 24 hours, the Site limit, and the first as a share of the second (orange from 80%, red at 100%) |
+| Jobs finished over time, by outcome | stacked bars: completed, failed, cancelled |
+| Failed Jobs, by reason | stacked bars, one colour per `reason` |
+| Wait and run time, median and 95th percentile | four lines, for the whole site |
+| Users by id, Jobs in the chosen period | a table of completed, failed, cancelled and refused Jobs per User id, busiest first; the period is the time range at the top right |
+| Failed calls to Runpod, and failed Job follower runs | stacked bars, the calls split by call and by the HTTP status Runpod answered with |
+
+What is measured is listed under [Metrics](#metrics). The queries add counts across copies of the app and use `increase`
+and `rate`, so a restart (which resets a copy's counts to zero) doesn't distort them. Every query over `$__rate_interval`
+has a Min step of 1 minute, the push interval: Grafana then makes the window at least four Min steps long, so it holds
+several pushes rather than one. The Site limit panel takes the maximum across copies of each value.
+**With two copies running different Site limits, the dashboard shows the higher one, but the lower one is what holds
+Jobs back:** each Job is held to the lower of its own copy's limit and the limit of the copy that started last, so
+Jobs can be refused while the panel still shows room. `test/dashboard.test.ts` derives each Prometheus name from `lib/metrics.ts` and fails when the
+dashboard queries a name or label the app doesn't emit, or leaves a metric out, so a new or renamed metric needs the
+dashboard changed with it.
+
+- **To see who a User id is**, look it up in the Supabase dashboard (*Authentication → Users*); the dashboard shows
+  Users by id only (see [Metrics](#metrics)).
+- **A deleted or banned User's id stays for up to 14 days.** Grafana Cloud keeps metrics for 14 days on the free plan and
+  can't remove one User's history, so the id (with that User's counts) stays in the table and the charts until
+  the 14 days pass.
+- **Wait** is the time from Runpod accepting a Job until a Worker starts it, a Cold start included; the panel is called
+  Wait for that reason. Wait and run time come from Runpod's status replies (see [Metrics](#metrics)) and are for the whole
+  site, not per User.
+
+The Grafana Cloud free plan, as its pricing page read on 2026-11-28:
+
+- 10,000 active series. A series stays active for 20 minutes after its last data point. Each copy of the app
+  keeps pushing every series it has made since it started, so a series stays active until that copy stops. A User
+  costs one series per kind of Job they have had: 1 if all their Jobs completed, typically 2 to 4 (completed, now and
+  then cancelled, failed for one reason or refused by one limit), and at most 9 (completed, cancelled, failed with each
+  of the 5 reasons, refused by each of the 2 limits). The rest of the site costs about 40 series. So the plan holds
+  roughly 2,500 to 5,000 Users who made a Job since the copy started in the typical case, and about 1,100 at worst;
+  two copies running at once, or a restart within the last 20 minutes, count each User's series twice
+  (see `../docs/adr/0006-*.md`). **What happens above 10,000 series is not documented**; keep an
+  eye on the usage figures in Grafana Cloud as Users sign up.
+- 14 days of retention.
+- 3 Grafana users.
 
 ## Container image
 
@@ -211,6 +351,60 @@ real email address, password or key in this repository.
 
    The app is then at `https://<pod id>-3000.proxy.runpod.net`. Sign in with the User from step 3.
    If the pod's logs say `Missing environment variable(s): ...`, add that variable and restart.
+
+Monitoring is optional and stays off until steps 7 to 9 are done; the app works without it. Do them after step 6, then
+follow GitHub issue #51 to check them against the real site.
+
+7. **Create a Grafana Cloud stack** at [grafana.com](https://grafana.com) (the free plan is enough: see
+   [Monitoring](#monitoring) for its limits). Note which region you pick.
+8. **Generate the token and the headers.** In the stack, open the *OpenTelemetry* tile and click *Configure*.
+   Follow its instructions to generate an authentication token; it then shows the values for
+   `OTEL_EXPORTER_OTLP_PROTOCOL`, `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS`. The token is a secret:
+   keep it out of the repository and out of chat.
+   - **Headers value in a Runpod Secret**: Runpod console → *Secrets* → create a Secret, say `grafana_otlp_headers`,
+     holding the value of `OTEL_EXPORTER_OTLP_HEADERS` exactly as the tile gives it (it looks like
+     `Authorization=Basic%20<token>`). The pod reads it as `{{ RUNPOD_SECRET_grafana_otlp_headers }}`.
+   - The endpoint is not secret: it looks like `https://otlp-gateway-<region>.grafana.net/otlp` (it ends in `/otlp`; the app adds `/v1/metrics`).
+   - The protocol variable is not needed (see [Metrics](#metrics)).
+9. **Set the two variables on the pod** (edit the pod from step 6 and restart it; both or neither, or the server refuses to start):
+
+   | Variable | Value |
+   |---|---|
+   | `OTEL_EXPORTER_OTLP_ENDPOINT` | the endpoint from the tile |
+   | `OTEL_EXPORTER_OTLP_HEADERS` | `{{ RUNPOD_SECRET_grafana_otlp_headers }}` (the Secret from step 8) |
+
+   The first push goes out one interval (60 seconds) after the server starts. If the pod's logs say
+   `Metrics: a push to Grafana Cloud failed`, check the endpoint and the token.
+10. **Import the dashboard**: in Grafana, *Dashboards → New → Import → Upload dashboard JSON file*, choose
+    `web/grafana/owner-dashboard.json`, and click *Import*. At the top of the dashboard, pick the stack's Prometheus data
+    source in the *Data source* list (named like `grafanacloud-<stack>-prom`). Make a Job on the site and wait a minute or two.
+
+    Grafana Cloud converts the app's OpenTelemetry names into Prometheus names, and the queries use the names worked out
+    from its documented rules. Some of those rules and behaviours are not confirmed by Grafana's documentation. Check
+    these panels first and, if one is empty or wrong, find the real name in *Explore* (type `job_` or `jobs_` in the
+    metric browser) and correct the dashboard file in a pull request:
+    - **First, whether a new count's first Job is counted.** A counter series is born with its first Job, so its first
+      pushed value is already 1, and `increase()` sees no change unless Grafana Cloud adds a zero at the series' start
+      time (not documented either way). The counters without labels (`follower.runs.failed`) are pushed at 0 from the
+      start, so they are safe; a count by User can't be, since the app can't know a User before their first Job.
+      To tell: sign up as a new User, make exactly one Job, wait until it completes and two minutes more, and look at
+      *Users by id* with the time range set to the last hour. **1 under Completed means it works; an empty cell or 0
+      means each User's first Job of each kind is lost** (and *Jobs finished over time* undercounts the same way).
+      The ways out, in order of preference: change the queries to count a series born in the period from zero, as in
+      `sum by (user_id) (jobs_finished_total - (jobs_finished_total offset $__range or jobs_finished_total * 0))`, which a restart inside the period throws off
+      as `increase()` would not; or have the
+      app push a User's `completed` and `cancelled` series at 0 when it stores the User's first Job (failure reasons and
+      refusals would still lose their first count); or send delta counts instead of running totals, which changes how
+      every query reads the metrics.
+    - *Wait and run time*: the `_seconds` suffix on `job_wait_seconds_*` and `job_run_seconds_*` (Grafana's page states the suffix
+      rule but lists only the unit `By`; `s` becoming `seconds` rests on OpenTelemetry's table), and that a histogram arrives as the
+      ordinary `_bucket`, `_sum` and `_count` series with an `le` label (Grafana documents only exponential histograms, which the app doesn't send).
+    - *Users by id*: the table joins four queries on `user_id`, so a User with no Job of one kind shows an empty cell, and the
+      *All Jobs* column that sorts the table sums the cells that have a number. Check the order is busiest first.
+    - Every panel: the metrics also carry `job`, `instance`, `service_name`, `service_instance_id` and possibly
+      `otel_scope_name` labels; the queries sum them away, so extra labels shouldn't matter.
+
+    The Wait and run time figures themselves rest on the assumption about Runpod's reply described under [Metrics](#metrics).
 
 Start and stop the pod by hand. A new image is published on every push to `main`; to run it,
 restart or redeploy the pod so it pulls `latest` again, or set the image to the new SHA tag.

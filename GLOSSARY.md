@@ -44,6 +44,10 @@ _Avoid_: Quota
 The most Jobs Runpod may accept in any 24 hours from all Users together.
 _Avoid_: Global quota
 
+**Wait**:
+The time from Runpod accepting a job until a worker starts it, whatever the cause.
+_Avoid_: Delay, queue time
+
 **Cold start**:
-The wait from a job arriving with no worker running until a worker is ready to process it.
+The wait from a job arriving with no worker running until a worker is ready to process it. One cause of a long Wait.
 _Avoid_: Warm-up, boot time

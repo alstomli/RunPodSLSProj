@@ -1,8 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
 import { processPendingJobs } from "@/lib/follower";
 import { IMAGES_BUCKET, IMAGES_TABLE } from "@/lib/images";
-import { Browser, createUser } from "./app";
+import { Browser, createUser, serviceSupabase } from "./app";
 import { FakeRunpod, status, type Reply } from "./fake-runpod";
 
 const PNG = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.from("lifecycle image ÿ\u0000\u0002")]);
@@ -166,6 +167,41 @@ describe("restarts and repeated runs", () => {
     expect(rows.data).toEqual([{ id: created.id, status: "completed" }]);
     const files = await own.storage.from(IMAGES_BUCKET).list(user.id);
     expect(files.data?.map((f) => f.name)).toEqual([`${created.id}.png`]);
+  });
+});
+
+describe("many unfinished Jobs", () => {
+  const MORE_THAN_ONE_DATABASE_REPLY_HOLDS = 1001;
+
+  it("are all followed in one run, newest first", async () => {
+    const user = await createUser();
+    const twoDaysAgo = Date.now() - 2 * 24 * 60 * 60_000;
+    const rows = Array.from({ length: MORE_THAN_ONE_DATABASE_REPLY_HOLDS }, (_, i) => ({
+      id: randomUUID(),
+      user_id: user.id,
+      runpod_job_id: `job-many-${i}-${randomUUID()}`,
+      status: "in_queue",
+      prompt: "one of many",
+      width: 1024,
+      height: 1024,
+      steps: 28,
+      guidance: 3.5,
+      seed: i,
+      created_at: new Date(twoDaysAgo + i * 1000).toISOString(),
+    }));
+    const service = serviceSupabase();
+    const inserted = await service.from(IMAGES_TABLE).insert(rows);
+    expect(inserted.error).toBeNull();
+    try {
+      runpod.script({ statuses: [status("IN_QUEUE")] });
+
+      await processPendingJobs({ userId: user.id });
+
+      const asked = runpod.requests.filter((r) => r.path.startsWith("/status/")).map((r) => r.path.slice("/status/".length));
+      expect(asked).toEqual(rows.map((row) => row.runpod_job_id).reverse());
+    } finally {
+      await service.from(IMAGES_TABLE).delete().eq("user_id", user.id);
+    }
   });
 });
 

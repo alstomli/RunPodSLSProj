@@ -1,5 +1,6 @@
 import "server-only";
 import { config as appConfig, type Config } from "./config";
+import { recordRunpodCallFailed, type RunpodCall } from "./metrics";
 import type { Settings } from "./settings";
 import { errorMessage, field, isOneOf } from "./utils/unknown";
 
@@ -12,7 +13,16 @@ export type RunpodJob = {
   status: RunpodStatus;
   output?: unknown;
   error?: unknown;
+  waitSeconds?: number;
+  runSeconds?: number;
 };
+
+const RUNPOD_TIME_FIGURES_ASSUMED_MS_PER_SECOND = 1000;
+
+function secondsFrom(figure: unknown): number | undefined {
+  if (typeof figure !== "number" || !Number.isFinite(figure) || figure < 0) return undefined;
+  return figure / RUNPOD_TIME_FIGURES_ASSUMED_MS_PER_SECOND;
+}
 
 export type JobInput = Required<Settings>;
 
@@ -34,13 +44,23 @@ function retryable(status: number) {
   return status === 429 || status >= 500;
 }
 
+const JOB_UNKNOWN_TO_RUNPOD = 404;
+
+export const RESULT_EXPIRED_ON_RUNPOD = "result expired on Runpod";
+
 export function runpodClient(
   config: Pick<Config, "runpodApiBase" | "runpodApiKey"> = appConfig(),
   retryDelaysMs: readonly number[] = RETRY_DELAYS_MS,
 ) {
   const { runpodApiBase: base, runpodApiKey: key } = config;
 
-  async function call(method: "GET" | "POST", path: string, body?: unknown, safeToRepeat = true): Promise<unknown> {
+  async function call(
+    name: RunpodCall,
+    method: "GET" | "POST",
+    path: string,
+    body?: unknown,
+    { safeToRepeat = true, notAFailure }: { safeToRepeat?: boolean; notAFailure?: number } = {},
+  ): Promise<unknown> {
     for (let attempt = 0; ; attempt++) {
       try {
         return await callOnce(method, path, body);
@@ -50,7 +70,10 @@ export function runpodClient(
           status !== undefined &&
           (safeToRepeat ? retryable(status) : status === 429) &&
           attempt < retryDelaysMs.length;
-        if (!again) throw error;
+        if (!again) {
+          if (status === undefined || status !== notAFailure) recordRunpodCallFailed(name, status);
+          throw error;
+        }
         await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt]));
       }
     }
@@ -85,23 +108,36 @@ export function runpodClient(
 
   return {
     async submit(input: JobInput): Promise<string> {
-      const id = field(await call("POST", "/run", { input }, false), "id");
+      const id = field(await call("run", "POST", "/run", { input }, { safeToRepeat: false }), "id");
       if (typeof id !== "string" || !id) throw new RunpodError("Runpod accepted the Job but sent no Job id");
       return id;
     },
 
-    async status(jobId: string): Promise<RunpodJob> {
-      const reply = await call("GET", `/status/${encodeURIComponent(jobId)}`);
+    async status(jobId: string): Promise<RunpodJob | typeof RESULT_EXPIRED_ON_RUNPOD> {
+      let reply: unknown;
+      try {
+        reply = await call("status", "GET", `/status/${encodeURIComponent(jobId)}`, undefined, { notAFailure: JOB_UNKNOWN_TO_RUNPOD });
+      } catch (error) {
+        if (error instanceof RunpodError && error.status === JOB_UNKNOWN_TO_RUNPOD) return RESULT_EXPIRED_ON_RUNPOD;
+        throw error;
+      }
       const status = field(reply, "status");
       if (!isOneOf(RUNPOD_STATUSES, status)) {
         throw new RunpodError(`Runpod sent an unknown Job status: ${JSON.stringify(status)}`);
       }
       const id = field(reply, "id");
-      return { id: typeof id === "string" ? id : jobId, status, output: field(reply, "output"), error: field(reply, "error") };
+      return {
+        id: typeof id === "string" ? id : jobId,
+        status,
+        output: field(reply, "output"),
+        error: field(reply, "error"),
+        waitSeconds: secondsFrom(field(reply, "delayTime")),
+        runSeconds: secondsFrom(field(reply, "executionTime")),
+      };
     },
 
     async cancel(jobId: string): Promise<void> {
-      await call("POST", `/cancel/${encodeURIComponent(jobId)}`);
+      await call("cancel", "POST", `/cancel/${encodeURIComponent(jobId)}`);
     },
   };
 }
