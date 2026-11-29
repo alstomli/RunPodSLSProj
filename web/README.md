@@ -406,6 +406,25 @@ follow GitHub issue #51 to check them against the real site.
 
     The Wait and run time figures themselves rest on the assumption about Runpod's reply described under [Metrics](#metrics).
 
+The **Deploy web** workflow (`.github/workflows/deploy-web.yml`) points the pod at one published image. It needs step 11,
+which you can do any time after step 6.
+
+11. **Give Deploy web its key and the pod's id.**
+    - Runpod console → *Settings → API Keys → Create API Key*, named for example `deploy-web`. This is a key of its
+      own, separate from the app's `RUNPOD_API_KEY` (step 4), so either can be revoked without breaking the other. Give
+      it the narrowest access Runpod allows that can still read and edit pods: if the console offers a restricted key
+      with pod read and write only, pick that; if not, a *Read / Write* key that is used for nothing else. Copy it once;
+      it is a secret, keep it out of the repository and out of chat.
+    - On GitHub: the repository's *Settings → Environments → New environment*, named `production`. In it, add the
+      secret `RUNPOD_DEPLOY_API_KEY` (the key) and the variable `RUNPOD_WEB_POD_ID` (the pod's id from step 6, the part
+      before `-3000` in its proxy URL). The workflow also reads the repository variable `DOCKERHUB_USERNAME` from step 5.
+
+    Then, under *Actions → Deploy web → Run workflow*, give the full commit SHA of a published image as `tag`. Tick
+    *dry_run* the first time: it reads the pod and writes the summary without changing anything. A real run refuses a
+    pod that isn't running (start it first), leaves a pod that already runs the image alone, and otherwise changes only
+    the pod's image, which resets the pod. It then waits until the pod is running and `/sign-in` answers over the proxy
+    URL, and its summary names the image it replaced, which is the `tag` to give for a rollback.
+
 Start and stop the pod by hand. A new image is published on every push to `main`; to run it,
 restart or redeploy the pod so it pulls `latest` again, or set the image to the new SHA tag.
 
