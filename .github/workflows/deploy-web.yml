@@ -36,7 +36,7 @@ jobs:
         with:
           node-version: 22
 
-      - name: Find the newest published commit when no tag is given
+      - name: When no tag is given, take the newest successful Web run on main for a push, which only publishes, as the newest image
         id: tag
         env:
           GH_TOKEN: ${{ github.token }}
@@ -47,16 +47,15 @@ jobs:
             echo "tag=$GIVEN_TAG" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # A push to main runs only the publish job, so its commit is the newest published image.
-          sha=$(gh run list --workflow web.yml --branch main --event push --status success --limit 1 --json headSha --jq '.[0].headSha // ""')
-          if [ -z "$sha" ]; then
+          newest_published_sha=$(gh run list --workflow web.yml --branch main --event push --status success --limit 1 --json headSha --jq '.[0].headSha // ""')
+          if [ -z "$newest_published_sha" ]; then
             echo "::error::Deploy web failed: no successful Web run on main for a push was found, so give a tag"
             exit 1
           fi
-          echo "No tag given; deploying $sha, the commit of the newest successful Web run on main." | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "tag=$sha" >> "$GITHUB_OUTPUT"
+          echo "No tag given; deploying $newest_published_sha, the commit of the newest successful Web run on main." | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "tag=$newest_published_sha" >> "$GITHUB_OUTPUT"
 
-      - name: Point the pod at the image (needs the RUNPOD_DEPLOY_API_KEY secret and RUNPOD_WEB_POD_ID variable in production)
+      - name: Point the pod at the image
         env:
           RUNPOD_DEPLOY_API_KEY: ${{ secrets.RUNPOD_DEPLOY_API_KEY }}
           RUNPOD_WEB_POD_ID: ${{ vars.RUNPOD_WEB_POD_ID }}

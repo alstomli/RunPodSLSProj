@@ -430,8 +430,16 @@ which you can do any time after step 6.
     Every run, dry runs included, first refuses a `tag` that isn't 40 lowercase hex characters and fails if Docker Hub
     has no image with that tag (an anonymous lookup, since the repository is public), before it touches the pod. A real
     run then refuses a pod that isn't running (start it first), leaves a pod that already runs the image alone, and
-    otherwise changes only the pod's image, which resets the pod. It then waits until the pod is running and `/sign-in`
-    answers over the proxy URL.
+    otherwise changes only the pod's image, which resets the pod. It then waits until Runpod reports the new image
+    running in a container started after the change (so a moment's stale report of the old container doesn't count),
+    and then until `/sign-in` answers 200 over the proxy URL; that page answers signed-out visitors without
+    redirecting, so a 200 means the app itself answered.
+
+    The workflow runs `node scripts/deploy-web.mjs` in `web/` with `RUNPOD_DEPLOY_API_KEY`, `RUNPOD_WEB_POD_ID`,
+    `IMAGE` (the full image reference) and `DRY_RUN` (`true` or `false`). It writes the summary as Markdown to stdout
+    and to `$GITHUB_STEP_SUMMARY` when that is set, and its progress to stderr. The tests point it at fakes through
+    `RUNPOD_PODS_API_BASE`, `DOCKER_AUTH_BASE`, `DOCKER_REGISTRY_BASE` and `WEB_SITE_URL`, and shorten its waits through
+    `DEPLOY_POLL_INTERVAL_MS`, `DEPLOY_START_LIMIT_MS` and `DEPLOY_HEALTH_LIMIT_MS`.
 
 Start and stop the pod by hand. A new image is published, under its commit SHA only, on every push to `main`, and
 it doesn't go live by itself: run the **Deploy web** workflow (step 11). If the version needs new migrations,

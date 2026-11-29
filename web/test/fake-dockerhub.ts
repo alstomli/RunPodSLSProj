@@ -2,10 +2,10 @@ import http from "node:http";
 
 export type DockerRequest = { method: string; path: string; authorization: string | undefined };
 
-const TOKEN = "fake-pull-token";
+type RepositoryAndTag = `${string}:${string}`;
 
-// A fake of Docker Hub's anonymous pull flow: GET /auth/token hands out a pull token without any credentials,
-// and GET /registry/v2/<repository>/manifests/<tag> answers 200 only for a published tag, with that token.
+const ANONYMOUS_PULL_TOKEN = "fake-pull-token";
+
 export class FakeDockerHub {
   readonly requests: DockerRequest[] = [];
   private published = new Set<string>();
@@ -36,9 +36,8 @@ export class FakeDockerHub {
     return `${this.url}/registry`;
   }
 
-  // Each entry is "<repository>:<tag>", such as "someone/runpodslsproj-web:abc".
-  script(published: string[]) {
-    this.published = new Set(published);
+  script(published: RepositoryAndTag[]) {
+    this.published = new Set<string>(published);
     this.requests.length = 0;
   }
 
@@ -55,10 +54,10 @@ export class FakeDockerHub {
       res.end(JSON.stringify(payload));
     };
 
-    if (url.pathname === "/auth/token") return reply(200, { token: TOKEN });
+    if (url.pathname === "/auth/token") return reply(200, { token: ANONYMOUS_PULL_TOKEN });
     const manifest = /^\/registry\/v2\/(.+)\/manifests\/([^/]+)$/.exec(url.pathname);
     if (manifest) {
-      if (req.headers.authorization !== `Bearer ${TOKEN}`) return reply(401, { errors: [{ code: "UNAUTHORIZED" }] });
+      if (req.headers.authorization !== `Bearer ${ANONYMOUS_PULL_TOKEN}`) return reply(401, { errors: [{ code: "UNAUTHORIZED" }] });
       return this.published.has(`${manifest[1]}:${manifest[2]}`) ? reply(200, {}) : reply(404, { errors: [{ code: "MANIFEST_UNKNOWN" }] });
     }
     reply(404, {});
