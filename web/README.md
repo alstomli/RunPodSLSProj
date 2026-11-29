@@ -130,9 +130,23 @@ The app counts what happens to Jobs and pushes the counts to Grafana Cloud over 
 | Metric (OTLP name) | In Grafana | Labels |
 |---|---|---|
 | `jobs.finished` | `jobs_finished_total` | `user_id`; `outcome`: `completed`, `failed`, `cancelled` |
+| `runpod.calls.failed` | `runpod_calls_failed_total` | `call`: `run`, `status`, `cancel`; `status`: the HTTP status Runpod sent (`503`), or `unreachable` |
+| `follower.runs.failed` | `follower_runs_failed_total` | none |
 
 - A Job is counted once, when the Job follower marks it finished, by the copy of the app whose update changed the row.
   A Job that Runpod refuses at submit is not a finished Job.
+- A call to Runpod is counted in `runpod.calls.failed` once, when it ends in an error after its retries; a call that
+  succeeds on a retry counts nothing. The `status` label is the number Runpod answered with, never text from the
+  error: `unreachable` means no answer came (connection refused or dropped, or no reply within 60 seconds), and
+  `other` stands for a number outside 100 to 599. A 2xx reply that isn't JSON is counted under its 2xx status.
+- Two things are deliberately not failed calls. A 404 on `status` is Runpod's normal answer for a Job whose result
+  expired: the Job follower marks that Job failed, so it shows in `jobs.finished`. A 2xx reply the app can't use
+  (no Job id from `run`, an unknown Job status) is only logged.
+- A Job that Runpod refuses at submit adds one to `runpod.calls.failed` with `call="run"` and nothing to
+  `jobs.finished`. Submit and cancel failures are counted by the server; `status` failures by the Job follower.
+- `follower.runs.failed` gains one for each Job follower run that threw (for example the list of unfinished Jobs
+  couldn't be read) or that left at least one Job unfollowed, however many Jobs that was. A run whose clean-up
+  steps (Jobs that never reached Runpod, expired Images, old Job counts) failed is logged and not counted.
 - A User appears by id only. No metric carries an email, a prompt, a Job id or an Image id.
 - Each running copy of the app sends its own random instance id (`service.instance.id`, the `instance` label in
   Grafana) under the service name `runpodslsproj-web` (the `job` label). Counts restart from zero with the server,
