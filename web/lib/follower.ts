@@ -37,19 +37,10 @@ async function followPendingJobs(options: ProcessOptions): Promise<boolean> {
   await deleteExpiredImages(service, options);
   await pruneCountedJobs(service, options);
 
-  let query = service
-    .from(IMAGES_TABLE)
-    .select()
-    .in("status", UNFINISHED_STATUSES)
-    .not("runpod_job_id", "is", null)
-    .order("created_at", { ascending: true });
-  if (options.userId) query = query.eq("user_id", options.userId);
-  const { data: rows, error } = await query.overrideTypes<ImageRow[], { merge: false }>();
-  if (error) throw new Error(`Couldn't list unfinished Jobs: ${error.message}`);
-
+  const rows = await listUnfinishedJobs(service, options);
   const runpod = runpodClient();
   let everyJobFollowed = true;
-  for (const row of rows ?? []) {
+  for (const row of rows) {
     try {
       await followJob(service, runpod, row);
     } catch (error) {
@@ -58,6 +49,29 @@ async function followPendingJobs(options: ProcessOptions): Promise<boolean> {
     }
   }
   return everyJobFollowed;
+}
+
+const UNFINISHED_JOBS_PER_PAGE = 500;
+
+async function listUnfinishedJobs(service: SupabaseClient, { userId }: ProcessOptions): Promise<ImageRow[]> {
+  const rows: ImageRow[] = [];
+  for (;;) {
+    let query = service
+      .from(IMAGES_TABLE)
+      .select()
+      .in("status", UNFINISHED_STATUSES)
+      .not("runpod_job_id", "is", null)
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(UNFINISHED_JOBS_PER_PAGE);
+    if (userId) query = query.eq("user_id", userId);
+    const last = rows.at(-1);
+    if (last) query = query.or(`created_at.lt."${last.created_at}",and(created_at.eq."${last.created_at}",id.lt.${last.id})`);
+    const { data: page, error } = await query.overrideTypes<ImageRow[], { merge: false }>();
+    if (error) throw new Error(`Couldn't list unfinished Jobs: ${error.message}`);
+    rows.push(...page);
+    if (page.length < UNFINISHED_JOBS_PER_PAGE) return rows;
+  }
 }
 
 async function failJobsThatNeverReachedRunpod(service: SupabaseClient, { userId, now = Date.now() }: ProcessOptions) {

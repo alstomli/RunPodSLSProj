@@ -105,7 +105,10 @@ These differ from, or go beyond, spec #2. They were reviewed and kept; please do
 Beyond the spec: a Job's row is stored before it is submitted, and the User's own session records
 the Runpod Job id (row-level security allows exactly that, once). Runpod's refusal is recorded with the
 service key, since a refused Job stops counting against the limits. A Job that still has no Runpod
-id after 2 minutes is marked failed ("never reached Runpod"). `GET /api/jobs/current` gives the
+id after 2 minutes is marked failed ("never reached Runpod"). Each Job follower run follows every
+unfinished Job, newest first, so the Jobs Users are waiting on go before old ones. It reads them in pages
+(the database answers at most 1,000 rows a request), each page starting after the last row read rather
+than at an offset, so a Job another copy finishes meanwhile can't push one out of the list. `GET /api/jobs/current` gives the
 page the newest unfinished Job after a reload. Next's image optimizer is off
 (`images.unoptimized`), so `/_next/image` can never serve a User's file.
 
