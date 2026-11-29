@@ -60,6 +60,23 @@ describe("the container", () => {
     expect((await fetch(`${appUrl}${script}`)).status).toBe(200);
   });
 
+  it("tells shared caches, such as the Cloudflare in front of a Runpod pod, not to store pages", async () => {
+    const user = await createUser();
+    const signedIn = new Browser();
+    await signedIn.signIn(user);
+    const pages = [
+      ["/sign-in", new Browser()],
+      ["/sign-up", new Browser()],
+      ["/", signedIn],
+    ] as const;
+
+    for (const [path, browser] of pages) {
+      const response = await browser.get(path);
+      expect(response.status, path).toBe(200);
+      expect(response.headers.get("cache-control"), path).toBe("private, no-store");
+    }
+  });
+
   it("sends a visitor who isn't signed in from the main page to sign-in", async () => {
     const response = await new Browser().get("/");
 
