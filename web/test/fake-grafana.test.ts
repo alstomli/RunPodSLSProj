@@ -147,6 +147,19 @@ describe("fake Grafana Cloud", () => {
     expect(grafana.counter("site.limit"), "a gauge is not a counter").toBeUndefined();
   });
 
+  it("names the labels a metric was pushed with", async () => {
+    await send(
+      push("copy-a", [
+        sum("jobs.finished", [{ labels: { "user.id": "u1", outcome: "completed" }, at: 1000, value: 2 }]),
+        gauge("site.limit", 1000, 200),
+      ]),
+    );
+
+    expect(grafana.labelNames("jobs.finished")).toEqual(["outcome", "user.id"]);
+    expect(grafana.labelNames("site.limit")).toEqual([]);
+    expect(grafana.labelNames("jobs.refused"), "a metric never pushed").toBeUndefined();
+  });
+
   it("reads a histogram with running bucket counts, added across copies", async () => {
     await send(push("copy-a", [histogram("job.wait", 1000, [1, 2, 0], 7.5)]));
     await send(push("copy-b", [histogram("job.wait", 1000, [0, 0, 1], 60)]));
