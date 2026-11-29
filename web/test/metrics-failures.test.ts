@@ -54,6 +54,18 @@ function failedCalls(labels: { call?: string; status?: string } = {}) {
   return grafana.counter(RUNPOD_CALLS_FAILED, labels) ?? 0;
 }
 
+async function addedByTheServerProcess(labels: { call: string; status: string }, failACall: () => Promise<void>) {
+  await failACall();
+  const afterTheFirstFailure = Date.now();
+  await expect
+    .poll(() => grafana.reportedAt(RUNPOD_CALLS_FAILED, labels), { message: "the server's running total, pushed after a first failure" })
+    .toBeGreaterThan(afterTheFirstFailure);
+  const before = failedCalls(labels);
+  await failACall();
+  await expect.poll(() => failedCalls(labels), { message: "the second failure arrives" }).toBeGreaterThan(before);
+  return failedCalls(labels) - before;
+}
+
 function statusRequests() {
   return runpod.requests.filter((request) => request.path.startsWith("/status/")).length;
 }
@@ -109,5 +121,35 @@ describe("Failed calls to Runpod, as Grafana Cloud receives them", () => {
     await expect.poll(() => finished("failed")).toBe(1);
     await testProcessPushedSince(afterTheStep, user);
     expect(failedCalls()).toBe(before);
+  });
+
+  it("a Job Runpod refuses at submit is counted with call run and adds nothing to Jobs finished", async () => {
+    const user = await createUser();
+    const browser = new Browser();
+    await browser.signIn(user);
+    const submitAJobRunpodRefuses = async () => {
+      runpod.script({ run: UNAVAILABLE });
+      const response = await browser.post("/api/jobs", { prompt: "a Job Runpod turns away" });
+      expect(response.status).toBe(502);
+    };
+
+    const added = await addedByTheServerProcess({ call: "run", status: "503" }, submitAJobRunpodRefuses);
+    await processPendingJobs({ userId: user.id });
+
+    expect(added, "one refused Job adds one failed call").toBe(1);
+    expect(grafana.counter(JOBS_FINISHED, { "user.id": user.id }), "Jobs finished for this User").toBeUndefined();
+  });
+
+  it("a cancel Runpod refuses is counted with call cancel and the status Runpod sent", async () => {
+    const { browser, job } = await userWithJob();
+    const cancelAJobRunpodWontCancel = async () => {
+      runpod.script({ cancel: { status: 400, body: { error: "no" } } });
+      const response = await browser.post(`/api/jobs/${job.id}/cancel`);
+      expect(response.status).toBe(502);
+    };
+
+    const added = await addedByTheServerProcess({ call: "cancel", status: "400" }, cancelAJobRunpodWontCancel);
+
+    expect(added, "one refused cancel adds one failed call").toBe(1);
   });
 });
