@@ -4,8 +4,8 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Full commit SHA of the published web image to deploy
-        required: true
+        description: Full commit SHA of the published web image to deploy; leave empty for the newest one published from main
+        required: false
         type: string
       dry_run:
         description: Do every check and write the summary, but leave the pod unchanged
@@ -36,12 +36,32 @@ jobs:
         with:
           node-version: 22
 
+      - name: Find the newest published commit when no tag is given
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          GIVEN_TAG: ${{ inputs.tag }}
+        run: |
+          if [ -n "$GIVEN_TAG" ]; then
+            echo "tag=$GIVEN_TAG" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # A push to main runs only the publish job, so its commit is the newest published image.
+          sha=$(gh run list --workflow web.yml --branch main --event push --status success --limit 1 --json headSha --jq '.[0].headSha // ""')
+          if [ -z "$sha" ]; then
+            echo "::error::Deploy web failed: no successful Web run on main for a push was found, so give a tag"
+            exit 1
+          fi
+          echo "No tag given; deploying $sha, the commit of the newest successful Web run on main." | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "tag=$sha" >> "$GITHUB_OUTPUT"
+
       - name: Point the pod at the image (needs the RUNPOD_DEPLOY_API_KEY secret and RUNPOD_WEB_POD_ID variable in production)
         env:
           RUNPOD_DEPLOY_API_KEY: ${{ secrets.RUNPOD_DEPLOY_API_KEY }}
           RUNPOD_WEB_POD_ID: ${{ vars.RUNPOD_WEB_POD_ID }}
           DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
-          IMAGE: docker.io/${{ vars.DOCKERHUB_USERNAME }}/runpodslsproj-web:${{ inputs.tag }}
+          IMAGE: docker.io/${{ vars.DOCKERHUB_USERNAME }}/runpodslsproj-web:${{ steps.tag.outputs.tag }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           if [ -z "$DOCKERHUB_USERNAME" ]; then

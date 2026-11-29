@@ -1,22 +1,30 @@
 import { spawn } from "node:child_process";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { FakeDockerHub } from "./fake-dockerhub";
 import { FakeRunpodPods, TEST_POD } from "./fake-runpod-pods";
 
 const script = path.resolve(__dirname, "..", "scripts", "deploy-web.mjs");
 
-const OLD_IMAGE = "docker.io/someone/runpodslsproj-web:1111111111111111111111111111111111111111";
-const NEW_IMAGE = "docker.io/someone/runpodslsproj-web:2222222222222222222222222222222222222222";
+const REPOSITORY = "someone/runpodslsproj-web";
+const OLD_TAG = "1111111111111111111111111111111111111111";
+const NEW_TAG = "2222222222222222222222222222222222222222";
+const OLD_IMAGE = `docker.io/${REPOSITORY}:${OLD_TAG}`;
+const NEW_IMAGE = `docker.io/${REPOSITORY}:${NEW_TAG}`;
 
 type Run = { status: number | null; stdout: string; stderr: string };
 
 let fake: FakeRunpodPods;
+let hub: FakeDockerHub;
 
 beforeAll(async () => {
   fake = await FakeRunpodPods.start();
+  hub = await FakeDockerHub.start();
 });
 
-afterAll(() => fake.close());
+afterAll(() => Promise.all([fake.close(), hub.close()]));
+
+beforeEach(() => hub.script([`${REPOSITORY}:${NEW_TAG}`]));
 
 function deploy(overrides: Record<string, string | undefined> = {}): Promise<Run> {
   const env: NodeJS.ProcessEnv = {
@@ -26,6 +34,8 @@ function deploy(overrides: Record<string, string | undefined> = {}): Promise<Run
     IMAGE: NEW_IMAGE,
     DRY_RUN: "false",
     RUNPOD_PODS_API_BASE: fake.apiBase,
+    DOCKER_AUTH_BASE: hub.authBase,
+    DOCKER_REGISTRY_BASE: hub.registryBase,
     WEB_SITE_URL: fake.siteUrl,
     DEPLOY_POLL_INTERVAL_MS: "10",
     DEPLOY_START_LIMIT_MS: "500",
@@ -143,6 +153,64 @@ describe("Deploy web", () => {
     expect(run.status).toBe(1);
     expect(fake.patches).toEqual([]);
     expect(run.stderr).toContain(`Runpod answered ${answer} to GET /pods/${TEST_POD.id}`);
+  });
+
+  it.each([
+    ["is too short", "abc123"],
+    ["has capital letters", "ABCDEF0123".repeat(4)],
+    ["is a branch name", "main"],
+    ["is latest", "latest"],
+    ["is 41 characters long", `${NEW_TAG}0`],
+  ])("refuses a tag that %s before any Docker Hub or Runpod request", async (_why, tag) => {
+    fake.script({ pod: { image: OLD_IMAGE, status: "RUNNING" } });
+
+    const run = await deploy({ IMAGE: `docker.io/${REPOSITORY}:${tag}` });
+
+    expect(run.status).toBe(1);
+    expect(hub.requests).toEqual([]);
+    expect(fake.requests).toEqual([]);
+    expect(run.stderr).toContain(`the tag "${tag}" isn't a full commit SHA (40 lowercase hex characters)`);
+  });
+
+  it("refuses an image with no tag before any request", async () => {
+    const run = await deploy({ IMAGE: `docker.io/${REPOSITORY}` });
+
+    expect(run.status).toBe(1);
+    expect(hub.requests).toEqual([]);
+    expect(fake.requests).toEqual([]);
+    expect(run.stderr).toContain("isn't a full commit SHA");
+  });
+
+  it("fails before any Runpod request when Docker Hub has no image with the tag", async () => {
+    hub.script([`${REPOSITORY}:${OLD_TAG}`]);
+    fake.script({ pod: { image: OLD_IMAGE, status: "RUNNING" } });
+
+    const run = await deploy();
+
+    expect(run.status).toBe(1);
+    expect(fake.requests).toEqual([]);
+    expect(run.stderr).toContain(`Docker Hub has no image ${NEW_IMAGE}`);
+  });
+
+  it("checks Docker Hub anonymously, and on a dry run too", async () => {
+    fake.script({ pod: { image: OLD_IMAGE, status: "RUNNING" } });
+
+    const run = await deploy({ DRY_RUN: "true" });
+
+    expect(run.status).toBe(0);
+    const manifestRequests = hub.requests.filter((request) => request.path.includes("/manifests/"));
+    expect(manifestRequests.map((request) => request.path)).toEqual([`/registry/v2/${REPOSITORY}/manifests/${NEW_TAG}`]);
+    expect(hub.requests.find((request) => request.path === "/auth/token")?.authorization).toBeUndefined();
+  });
+
+  it("fails with the status when Docker Hub can't hand out a pull token", async () => {
+    fake.script({ pod: { image: OLD_IMAGE, status: "RUNNING" } });
+
+    const run = await deploy({ DOCKER_AUTH_BASE: `${hub.url}/nowhere` });
+
+    expect(run.status).toBe(1);
+    expect(fake.requests).toEqual([]);
+    expect(run.stderr).toContain("Docker Hub answered 404 to the pull token request");
   });
 
   it("never writes the key to its output", async () => {
