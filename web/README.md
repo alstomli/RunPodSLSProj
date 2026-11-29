@@ -130,11 +130,14 @@ The app counts what happens to Jobs and pushes the counts to Grafana Cloud over 
 | Metric (OTLP name) | In Grafana | Labels |
 |---|---|---|
 | `jobs.finished` | `jobs_finished_total` | `user_id`; `outcome`: `completed`, `failed`, `cancelled` |
+| `jobs.refused` | `jobs_refused_total` | `user_id`; `limit`: `user`, `site` |
 | `job.wait` (histogram, seconds) | `job_wait_seconds_bucket`, `_sum`, `_count` | none |
 | `job.run` (histogram, seconds) | `job_run_seconds_bucket`, `_sum`, `_count` | none |
 
 - A Job is counted once, when the Job follower marks it finished, by the copy of the app whose update changed the row.
   A Job that Runpod refuses at submit is not a finished Job.
+- A Job turned away by the User limit or the Site limit is counted as refused where the Jobs route answers 429,
+  and is not a finished Job.
 - Wait and run time are recorded when a Job is counted as finished, whatever its outcome, from `delayTime` and
   `executionTime` in Runpod's last `/status` reply, in buckets from 1 second to 10 minutes. A figure the reply
   lacks, or one that isn't a number of zero or more, records nothing. Neither carries a User id.

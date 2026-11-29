@@ -6,6 +6,7 @@ import { resourceFromAttributes } from "@opentelemetry/resources";
 import { ExportResultCode } from "@opentelemetry/core";
 import { MeterProvider, PeriodicExportingMetricReader, type PushMetricExporter } from "@opentelemetry/sdk-metrics";
 import { config, type MetricsConfig } from "./config";
+import type { LimitName } from "./limits";
 import { errorMessage } from "./utils/unknown";
 
 export const SERVICE_NAME = "runpodslsproj-web";
@@ -17,6 +18,8 @@ const GRAFANA_FREE_PLAN_ACTIVE_SERIES = 10_000;
 export const JOB_OUTCOMES = ["completed", "failed", "cancelled"] as const;
 
 export type JobOutcome = (typeof JOB_OUTCOMES)[number];
+
+export const JOB_LIMIT_NAMES = ["user", "site"] as const satisfies readonly LimitName[];
 
 type MetricDefinition = {
   name: string;
@@ -38,6 +41,14 @@ export const METRICS = {
     namesUser: true,
     labels: { outcome: JOB_OUTCOMES },
   },
+  jobsRefused: {
+    name: "jobs.refused",
+    kind: "counter",
+    unit: "",
+    description: "Jobs turned away by the User limit or the Site limit",
+    namesUser: true,
+    labels: { limit: JOB_LIMIT_NAMES },
+  },
   jobWait: {
     name: "job.wait",
     kind: "histogram",
@@ -58,6 +69,10 @@ export const METRICS = {
 
 export function recordJobFinished(userId: string, outcome: JobOutcome) {
   record(({ jobsFinished }) => jobsFinished.add(1, { [USER_ID_LABEL]: userId, outcome }));
+}
+
+export function recordJobRefused(userId: string, limit: LimitName) {
+  record(({ jobsRefused }) => jobsRefused.add(1, { [USER_ID_LABEL]: userId, limit }));
 }
 
 export type JobTimes = { waitSeconds?: number; runSeconds?: number };
@@ -92,7 +107,7 @@ export async function stopMetrics(timeLimitMs = LAST_PUSH_TIME_LIMIT_MS) {
   }
 }
 
-type Instruments = { jobsFinished: Counter; jobWait: Histogram; jobRun: Histogram };
+type Instruments = { jobsFinished: Counter; jobsRefused: Counter; jobWait: Histogram; jobRun: Histogram };
 
 type Running = { provider: MeterProvider; instruments: Instruments; stopping: boolean; lastLoggedAt: number | undefined };
 
@@ -162,6 +177,7 @@ function start(settings: MetricsConfig | null): Running | "off" {
 function instruments(meter: Meter): Instruments {
   return {
     jobsFinished: counter(meter, METRICS.jobsFinished),
+    jobsRefused: counter(meter, METRICS.jobsRefused),
     jobWait: jobTimeHistogram(meter, METRICS.jobWait),
     jobRun: jobTimeHistogram(meter, METRICS.jobRun),
   };
