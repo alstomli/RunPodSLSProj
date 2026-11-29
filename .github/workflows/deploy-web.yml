@@ -1,0 +1,51 @@
+name: Deploy web
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Full commit SHA of the published web image to deploy
+        required: true
+        type: string
+      dry_run:
+        description: Do every check and write the summary, but leave the pod unchanged
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: deploy-web
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Point the pod at the image (needs the RUNPOD_DEPLOY_API_KEY secret and RUNPOD_WEB_POD_ID variable in production)
+        env:
+          RUNPOD_DEPLOY_API_KEY: ${{ secrets.RUNPOD_DEPLOY_API_KEY }}
+          RUNPOD_WEB_POD_ID: ${{ vars.RUNPOD_WEB_POD_ID }}
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+          IMAGE: docker.io/${{ vars.DOCKERHUB_USERNAME }}/runpodslsproj-web:${{ inputs.tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [ -z "$DOCKERHUB_USERNAME" ]; then
+            echo "::error::Deploy web failed: missing the DOCKERHUB_USERNAME variable"
+            exit 1
+          fi
+          node scripts/deploy-web.mjs
