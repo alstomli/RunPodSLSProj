@@ -131,6 +131,8 @@ The app counts what happens to Jobs and pushes the counts to Grafana Cloud over 
 |---|---|---|
 | `jobs.finished` | `jobs_finished_total` | `user_id`; `outcome`: `completed`, `failed`, `cancelled`; `reason` (failed only) |
 | `jobs.refused` | `jobs_refused_total` | `user_id`; `limit`: `user`, `site` |
+| `job.wait` (histogram, seconds) | `job_wait_seconds_bucket`, `_sum`, `_count` | none |
+| `job.run` (histogram, seconds) | `job_run_seconds_bucket`, `_sum`, `_count` | none |
 | `site.jobs.counted` | `site_jobs_counted` | none |
 | `site.limit` | `site_limit` | none |
 | `runpod.calls.failed` | `runpod_calls_failed_total` | `call`: `run`, `status`, `cancel`; `status`: the HTTP status Runpod sent (`503`), or `unreachable` |
@@ -145,6 +147,18 @@ The app counts what happens to Jobs and pushes the counts to Grafana Cloud over 
   A Job that Runpod refuses at submit is not a finished Job.
 - A Job turned away by the User limit or the Site limit is counted as refused where the Jobs route answers 429,
   and is not a finished Job.
+- Wait and run time are recorded when a Job is counted as finished, whatever its outcome, from `delayTime` and
+  `executionTime` in Runpod's last `/status` reply, in buckets from 1 second to 10 minutes. A figure the reply
+  lacks, or one that isn't a number of zero or more, records nothing. Neither carries a User id.
+- What Runpod's documentation settles about those two fields, read 2026-11-28 without calling the real Endpoint:
+  the names, which appear in the example `COMPLETED` replies of `/status` and `/runsync`
+  (<https://docs.runpod.io/serverless/endpoints/operation-reference>). It states no unit: milliseconds is inferred
+  from the examples (`"delayTime": 31618, "executionTime": 1437`) and held in one constant in `lib/runpod.ts`. It
+  doesn't define what they time: that `delayTime` is the Wait is inferred from the console's "Delay time", the
+  time from entering the queue until a Worker picks the request up, a Cold start included
+  (<https://docs.runpod.io/serverless/endpoints/job-states>). It shows no failed, cancelled or timed-out reply, so
+  whether those carry the fields is unknown. The Owner's check against the real site should compare one real
+  reply with these three assumptions.
 - A call to Runpod is counted in `runpod.calls.failed` once, when it ends in an error after its retries; a call that
   succeeds on a retry counts nothing. The `status` label is the number Runpod answered with, never text from the
   error: `unreachable` means no answer came (connection refused or dropped, or no reply within 60 seconds), and

@@ -13,7 +13,16 @@ export type RunpodJob = {
   status: RunpodStatus;
   output?: unknown;
   error?: unknown;
+  waitSeconds?: number;
+  runSeconds?: number;
 };
+
+const RUNPOD_TIME_FIGURES_ASSUMED_PER_SECOND = 1000;
+
+function secondsFrom(figure: unknown): number | undefined {
+  if (typeof figure !== "number" || !Number.isFinite(figure) || figure < 0) return undefined;
+  return figure / RUNPOD_TIME_FIGURES_ASSUMED_PER_SECOND;
+}
 
 export type JobInput = Required<Settings>;
 
@@ -113,7 +122,14 @@ export function runpodClient(
         throw new RunpodError(`Runpod sent an unknown Job status: ${JSON.stringify(status)}`);
       }
       const id = field(reply, "id");
-      return { id: typeof id === "string" ? id : jobId, status, output: field(reply, "output"), error: field(reply, "error") };
+      return {
+        id: typeof id === "string" ? id : jobId,
+        status,
+        output: field(reply, "output"),
+        error: field(reply, "error"),
+        waitSeconds: secondsFrom(field(reply, "delayTime")),
+        runSeconds: secondsFrom(field(reply, "executionTime")),
+      };
     },
 
     async cancel(jobId: string): Promise<void> {

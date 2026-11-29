@@ -1,6 +1,6 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import type { Counter, Meter } from "@opentelemetry/api";
+import type { Counter, Histogram, Meter } from "@opentelemetry/api";
 import { OTLPMetricExporter } from "@opentelemetry/exporter-metrics-otlp-http";
 import { resourceFromAttributes } from "@opentelemetry/resources";
 import { ExportResultCode } from "@opentelemetry/core";
@@ -45,12 +45,14 @@ export const RUNPOD_CALL_STATUSES: readonly string[] = [...HTTP_STATUSES, RUNPOD
 
 type MetricDefinition = {
   name: string;
-  kind: "counter" | "gauge";
+  kind: "counter" | "gauge" | "histogram";
   unit: string;
   description: string;
   namesUser: boolean;
   labels: Record<string, readonly string[]>;
 };
+
+export const JOB_TIME_BUCKETS_SECONDS = [1, 2, 5, 10, 20, 30, 60, 120, 300, 600] as const;
 
 export const METRICS = {
   jobsFinished: {
@@ -85,6 +87,22 @@ export const METRICS = {
     namesUser: false,
     labels: {},
   },
+  jobWait: {
+    name: "job.wait",
+    kind: "histogram",
+    unit: "s",
+    description: "Wait of finished Jobs: from Runpod accepting a Job until a Worker starts it",
+    namesUser: false,
+    labels: {},
+  },
+  jobRun: {
+    name: "job.run",
+    kind: "histogram",
+    unit: "s",
+    description: "Run time of finished Jobs: how long a Worker spent on a Job",
+    namesUser: false,
+    labels: {},
+  },
   runpodCallsFailed: {
     name: "runpod.calls.failed",
     kind: "counter",
@@ -111,6 +129,15 @@ export function recordJobFinished(userId: string, outcome: JobOutcome, reason?: 
 
 export function recordJobRefused(userId: string, limit: LimitName) {
   record(({ jobsRefused }) => jobsRefused.add(1, { [USER_ID_LABEL]: userId, limit }));
+}
+
+export type JobTimes = { waitSeconds?: number; runSeconds?: number };
+
+export function recordJobTimes({ waitSeconds, runSeconds }: JobTimes) {
+  record(({ jobWait, jobRun }) => {
+    if (waitSeconds !== undefined) jobWait.record(waitSeconds);
+    if (runSeconds !== undefined) jobRun.record(runSeconds);
+  });
 }
 
 export function recordRunpodCallFailed(call: RunpodCall, httpStatus: number | undefined) {
@@ -150,7 +177,14 @@ export async function stopMetrics(timeLimitMs = LAST_PUSH_TIME_LIMIT_MS) {
   }
 }
 
-type Instruments = { jobsFinished: Counter; jobsRefused: Counter; runpodCallsFailed: Counter; followerRunsFailed: Counter };
+type Instruments = {
+  jobsFinished: Counter;
+  jobsRefused: Counter;
+  jobWait: Histogram;
+  jobRun: Histogram;
+  runpodCallsFailed: Counter;
+  followerRunsFailed: Counter;
+};
 
 type Running = { provider: MeterProvider; instruments: Instruments; stopping: boolean; lastLoggedAt: number | undefined };
 
@@ -235,7 +269,13 @@ function instruments(meter: Meter): Instruments {
     jobsRefused: counter(meter, METRICS.jobsRefused),
     runpodCallsFailed: counter(meter, METRICS.runpodCallsFailed),
     followerRunsFailed: counter(meter, METRICS.followerRunsFailed),
+    jobWait: jobTimeHistogram(meter, METRICS.jobWait),
+    jobRun: jobTimeHistogram(meter, METRICS.jobRun),
   };
+}
+
+function jobTimeHistogram(meter: Meter, { name, unit, description }: MetricDefinition) {
+  return meter.createHistogram(name, { unit, description, advice: { explicitBucketBoundaries: [...JOB_TIME_BUCKETS_SECONDS] } });
 }
 
 function counter(meter: Meter, { name, unit, description }: MetricDefinition) {
