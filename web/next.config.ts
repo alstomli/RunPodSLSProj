@@ -7,6 +7,9 @@ const nextConfig: NextConfig = {
   partialPrefetching: true,
   images: { unoptimized: true },
   allowedDevOrigins: ["127.0.0.1", "*.localhost"],
+  async headers() {
+    return [{ source: "/((?!_next/static|_next/image|favicon.ico).*)", headers: [{ key: "Cache-Control", value: "private, no-store" }] }];
+  },
 };
 
 export default nextConfig;
