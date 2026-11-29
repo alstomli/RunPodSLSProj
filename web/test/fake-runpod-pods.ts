@@ -2,8 +2,8 @@ import http from "node:http";
 
 export const TEST_POD = { apiKey: "test-deploy-key", id: "test-web-pod" };
 
-export const STARTED_BEFORE_PATCH = "2026-11-28T10:00:00.000Z";
-const STARTED_AFTER_RESET = "2026-11-28T10:05:00.000Z";
+export const POD_CREATED_AT = "2026-11-28T10:00:00.000Z";
+export const OLD_CONTAINER_UPTIME_S = 3600;
 const PROXY_HAS_NOTHING_TO_REACH = 502;
 
 export type RecordedRequest = {
@@ -13,10 +13,10 @@ export type RecordedRequest = {
   body: unknown;
 };
 
-type Pod = { image: string; status: string; startedAt: string | null };
+type Pod = { image: string; status: string };
 
 type Script = {
-  pod: Omit<Pod, "startedAt">;
+  pod: Pod;
   staleRunningReadsAfterPatch?: number;
   statusesAfterPatch?: string[];
   apiAnswer?: number;
@@ -39,12 +39,14 @@ function imageOf(body: unknown): string | undefined {
 
 export class FakeRunpodPods {
   readonly requests: RecordedRequest[] = [];
-  private pod: Pod = { image: "", status: "RUNNING", startedAt: STARTED_BEFORE_PATCH };
+  private pod: Pod = { image: "", status: "RUNNING" };
+  private containerStartedAtMs = Date.now() - OLD_CONTAINER_UPTIME_S * 1000;
   private staleRunningReadsAfterPatch = 0;
   private statusesAfterPatch: string[] = ["RUNNING"];
   private apiAnswer: number | undefined;
   private siteAnswer = 200;
   private patched = false;
+  private newContainerStarted = false;
 
   private constructor(
     private readonly server: http.Server,
@@ -81,12 +83,14 @@ export class FakeRunpodPods {
   }
 
   script({ pod, staleRunningReadsAfterPatch = 0, statusesAfterPatch = ["RUNNING"], apiAnswer, siteAnswer = 200 }: Script) {
-    this.pod = { ...pod, startedAt: STARTED_BEFORE_PATCH };
+    this.pod = { ...pod };
+    this.containerStartedAtMs = Date.now() - OLD_CONTAINER_UPTIME_S * 1000;
     this.staleRunningReadsAfterPatch = staleRunningReadsAfterPatch;
     this.statusesAfterPatch = [...statusesAfterPatch];
     this.apiAnswer = apiAnswer;
     this.siteAnswer = siteAnswer;
     this.patched = false;
+    this.newContainerStarted = false;
     this.requests.length = 0;
   }
 
@@ -99,11 +103,17 @@ export class FakeRunpodPods {
     if (this.staleRunningReadsAfterPatch > 0) {
       this.staleRunningReadsAfterPatch -= 1;
       this.pod.status = "RUNNING";
-      this.pod.startedAt = STARTED_BEFORE_PATCH;
       return;
     }
+    const wasRunningNewContainer = this.newContainerStarted;
     this.pod.status = this.statusesAfterPatch.length > 1 ? this.statusesAfterPatch.shift()! : this.statusesAfterPatch[0];
-    this.pod.startedAt = this.pod.status === "RUNNING" ? STARTED_AFTER_RESET : null;
+    this.newContainerStarted = this.pod.status === "RUNNING";
+    if (this.newContainerStarted && !wasRunningNewContainer) this.containerStartedAtMs = Date.now();
+  }
+
+  private podAsRunpodReportsIt() {
+    const runtime = this.pod.status === "RUNNING" ? { uptime: Math.floor((Date.now() - this.containerStartedAtMs) / 1000) } : null;
+    return { id: TEST_POD.id, ...this.pod, startedAt: POD_CREATED_AT, runtime };
   }
 
   private async handle(req: http.IncomingMessage, res: http.ServerResponse) {
@@ -131,14 +141,14 @@ export class FakeRunpodPods {
 
     if (method === "GET") {
       if (this.patched) this.advanceAfterPatch();
-      return reply(200, { id: TEST_POD.id, ...this.pod });
+      return reply(200, this.podAsRunpodReportsIt());
     }
     if (method === "PATCH") {
       const image = imageOf(body);
       if (image === undefined) return reply(400, { error: "image must be a string" });
       this.pod.image = image;
       this.patched = true;
-      return reply(200, { id: TEST_POD.id, ...this.pod });
+      return reply(200, this.podAsRunpodReportsIt());
     }
     reply(405, { error: "method not allowed" });
   }

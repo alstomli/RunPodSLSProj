@@ -444,7 +444,8 @@ which you can do any time after step 6.
     has no image with that tag (an anonymous lookup, since the repository is public), before it touches the pod. A real
     run then refuses a pod that isn't running (start it first), leaves a pod that already runs the image alone, and
     otherwise changes only the pod's image, which resets the pod. It then waits until Runpod reports the new image
-    running in a container started after the change (so a moment's stale report of the old container doesn't count),
+    running in a container started after the change, which it works out from the pod's uptime, since Runpod keeps the
+    pod's `startedAt` at the time the pod was created (so a moment's stale report of the old container doesn't count),
     and then until `/sign-in` answers 200 over the proxy URL; that page answers signed-out visitors without
     redirecting, so a 200 means the app itself answered.
 
