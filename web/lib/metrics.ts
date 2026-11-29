@@ -278,6 +278,9 @@ function jobTimeHistogram(meter: Meter, { name, unit, description }: MetricDefin
   return meter.createHistogram(name, { unit, description, advice: { explicitBucketBoundaries: [...JOB_TIME_BUCKETS_SECONDS] } });
 }
 
-function counter(meter: Meter, { name, unit, description }: MetricDefinition) {
-  return meter.createCounter(name, { unit, description });
+function counter(meter: Meter, { name, unit, description, namesUser, labels }: MetricDefinition) {
+  const created = meter.createCounter(name, { unit, description });
+  const hasOneSeriesOnly = !namesUser && Object.keys(labels).length === 0;
+  if (hasOneSeriesOnly) created.add(0);
+  return created;
 }

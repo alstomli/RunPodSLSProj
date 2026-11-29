@@ -384,12 +384,22 @@ follow GitHub issue #51 to check them against the real site.
     from its documented rules. Some of those rules and behaviours are not confirmed by Grafana's documentation. Check
     these panels first and, if one is empty or wrong, find the real name in *Explore* (type `job_` or `jobs_` in the
     metric browser) and correct the dashboard file in a pull request:
+    - **First, whether a new count's first Job is counted.** A counter series is born with its first Job, so its first
+      pushed value is already 1, and `increase()` sees no change unless Grafana Cloud adds a zero at the series' start
+      time (not documented either way). The counters without labels (`follower.runs.failed`) are pushed at 0 from the
+      start, so they are safe; a count by User can't be, since the app can't know a User before their first Job.
+      To tell: sign up as a new User, make exactly one Job, wait until it completes and two minutes more, and look at
+      *Users by id* with the time range set to the last hour. **1 under Completed means it works; an empty cell or 0
+      means each User's first Job of each kind is lost** (and *Jobs finished over time* undercounts the same way).
+      The ways out, in order of preference: change the queries to count a series born in the period from zero, as in
+      `sum by (user_id) (jobs_finished_total - (jobs_finished_total offset $__range or jobs_finished_total * 0))`, which a restart inside the period throws off
+      as `increase()` would not; or have the
+      app push a User's `completed` and `cancelled` series at 0 when it stores the User's first Job (failure reasons and
+      refusals would still lose their first count); or send delta counts instead of running totals, which changes how
+      every query reads the metrics.
     - *Wait and run time*: the `_seconds` suffix on `job_wait_seconds_*` and `job_run_seconds_*` (Grafana's page states the suffix
       rule but lists only the unit `By`; `s` becoming `seconds` rests on OpenTelemetry's table), and that a histogram arrives as the
       ordinary `_bucket`, `_sum` and `_count` series with an `le` label (Grafana documents only exponential histograms, which the app doesn't send).
-    - *Jobs finished over time*, *Failed Jobs, by reason* and *Users by id*: whether the first increment of a new counter series
-      survives `increase()`. A User's first Job of each outcome (per copy of the app) may not be counted, and a User with exactly
-      one Job may show 0. Make one Job as a new User and compare the table with the Gallery.
     - *Users by id*: the table joins four queries on `user_id`, so a User with no Job of one kind shows an empty cell, and the
       *All Jobs* column that sorts the table sums the cells that have a number. Check the order is busiest first.
     - Every panel: the metrics also carry `job`, `instance`, `service_name`, `service_instance_id` and possibly

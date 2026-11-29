@@ -134,6 +134,10 @@ export class FakeGrafana {
     return points.length ? points.reduce((total, point) => total + point.value, 0) : undefined;
   }
 
+  counterOf(instanceId: string | undefined, metric: string): number | undefined {
+    return this.series(metric, "sum", {}).find((point) => point.instanceId === instanceId)?.value;
+  }
+
   labelValues(metric: string, label: string, labels: Labels = {}): string[] {
     const values = [...this.latest.values()]
       .filter((point) => point.metric === metric && matches(point.labels, labels))
