@@ -238,8 +238,14 @@ dashboard changed with it.
 
 The Grafana Cloud free plan, as its pricing page read on 2026-11-28:
 
-- 10,000 active series. A series stays active for 20 minutes after its last data point. A User costs about 5 series
-  (see `../docs/adr/0006-*.md`), so roughly 2,000 Users fit. **What happens above 10,000 series is not documented**; keep an
+- 10,000 active series. A series stays active for 20 minutes after its last data point. Each copy of the app
+  keeps pushing every series it has made since it started, so a series stays active until that copy stops. A User
+  costs one series per kind of Job they have had: 1 if all their Jobs completed, typically 2 to 4 (completed, now and
+  then cancelled, failed for one reason or refused by one limit), and at most 9 (completed, cancelled, failed with each
+  of the 5 reasons, refused by each of the 2 limits). The rest of the site costs about 40 series. So the plan holds
+  roughly 2,500 to 5,000 Users who made a Job since the copy started in the typical case, and about 1,100 at worst;
+  two copies running at once, or a restart within the last 20 minutes, count each User's series twice
+  (see `../docs/adr/0006-*.md`). **What happens above 10,000 series is not documented**; keep an
   eye on the usage figures in Grafana Cloud as Users sign up.
 - 14 days of retention.
 - 3 Grafana users.
