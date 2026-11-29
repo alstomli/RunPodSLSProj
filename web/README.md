@@ -129,7 +129,17 @@ The app counts what happens to Jobs and pushes the counts to Grafana Cloud over 
 
 | Metric (OTLP name) | In Grafana | Labels |
 |---|---|---|
-| `jobs.finished` | `jobs_finished_total` | `user_id`; `outcome`: `completed`, `failed`, `cancelled` |
+| `jobs.finished` | `jobs_finished_total` | `user_id`; `outcome`: `completed`, `failed`, `cancelled`; `reason` (failed only) |
+
+A failed Job carries one `reason`, chosen by the Job follower from this list and never taken from the error's text:
+
+| `reason` | The Job follower saw |
+|---|---|
+| `worker_error` | Runpod reports `COMPLETED` with an error from the Worker, or with no image |
+| `failed_on_runpod` | Runpod reports `FAILED` |
+| `timed_out` | Runpod reports `TIMED_OUT` |
+| `result_expired` | Runpod answers 404 for the Job |
+| `never_reached_runpod` | a Job still unsent 2 minutes after it was created |
 
 - A Job is counted once, when the Job follower marks it finished, by the copy of the app whose update changed the row.
   A Job that Runpod refuses at submit is not a finished Job.

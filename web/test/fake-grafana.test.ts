@@ -138,6 +138,25 @@ describe("fake Grafana Cloud", () => {
     expect(grafana.reportedAt("jobs.finished", { "user.id": "u1", outcome: "completed" }), "the copy that reported longest ago").toBe(1000);
   });
 
+  it("lists the values a label takes on the series the other labels match, leaving out series without it", async () => {
+    await send(
+      push("copy-a", [
+        sum("jobs.finished", [
+          { labels: { "user.id": "u1", outcome: "failed", reason: "timed_out" }, at: 1000, value: 1 },
+          { labels: { "user.id": "u1", outcome: "completed" }, at: 1000, value: 2 },
+          { labels: { "user.id": "u2", outcome: "failed", reason: "worker_error" }, at: 1000, value: 1 },
+        ]),
+      ]),
+    );
+    await send(
+      push("copy-b", [sum("jobs.finished", [{ labels: { "user.id": "u1", outcome: "failed", reason: "result_expired" }, at: 1000, value: 1 }])]),
+    );
+
+    expect(grafana.labelValues("jobs.finished", "reason", { "user.id": "u1" })).toEqual(["result_expired", "timed_out"]);
+    expect(grafana.labelValues("jobs.finished", "reason", { "user.id": "u1", outcome: "completed" })).toEqual([]);
+    expect(grafana.labelValues("jobs.finished", "reason")).toEqual(["result_expired", "timed_out", "worker_error"]);
+  });
+
   it("reads a gauge as the highest of the copies' newest values", async () => {
     await send(push("copy-a", [gauge("site.limit", 1000, 200)]));
     await send(push("copy-a", [gauge("site.limit", 2000, 150)]));

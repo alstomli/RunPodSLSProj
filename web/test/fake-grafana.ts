@@ -134,6 +134,13 @@ export class FakeGrafana {
     return points.length ? points.reduce((total, point) => total + point.value, 0) : undefined;
   }
 
+  labelValues(metric: string, label: string, labels: Labels = {}): string[] {
+    const values = [...this.latest.values()]
+      .filter((point) => point.metric === metric && matches(point.labels, labels))
+      .flatMap((point) => point.labels[label] ?? []);
+    return [...new Set(values)].sort();
+  }
+
   gauge(metric: string, labels: Labels = {}): number | undefined {
     const points = this.series(metric, "gauge", labels);
     return points.length ? Math.max(...points.map((point) => point.value)) : undefined;
