@@ -2,9 +2,19 @@ import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { processPendingJobs } from "@/lib/follower";
 import { Browser, createUser } from "./app";
 import { FakeGrafana } from "./fake-grafana";
-import { FakeRunpod, type Reply } from "./fake-runpod";
+import { FakeRunpod, status, type Reply } from "./fake-runpod";
+
+const PNG = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.from("metrics failures image")]);
+
+const JOBS_FINISHED = "jobs.finished";
 
 const RUNPOD_CALLS_FAILED = "runpod.calls.failed";
+
+function completed(seed: number): Reply {
+  return status("COMPLETED", {
+    output: { image_base64: PNG.toString("base64"), prompt: "x", width: 1024, height: 1024, steps: 28, guidance: 3.5, seed },
+  });
+}
 
 const UNAVAILABLE: Reply = { status: 503, body: { error: "unavailable" } };
 
@@ -30,7 +40,14 @@ async function userWithJob() {
   expect(response.status).toBe(201);
   const job = await response.json();
   const step = () => processPendingJobs({ userId: user.id });
-  return { user, browser, job, step };
+  const finished = (outcome: string) => grafana.counter(JOBS_FINISHED, { "user.id": user.id, outcome });
+  return { user, browser, job, step, finished };
+}
+
+async function testProcessPushedSince(time: number, user: { id: string }) {
+  await expect
+    .poll(() => grafana.reportedAt(JOBS_FINISHED, { "user.id": user.id }), { message: "a push made after the given moment" })
+    .toBeGreaterThan(time);
 }
 
 function failedCalls(labels: { call?: string; status?: string } = {}) {
@@ -65,5 +82,32 @@ describe("Failed calls to Runpod, as Grafana Cloud receives them", () => {
 
     await expect.poll(() => failedCalls({ call: "status", status: "unreachable" })).toBe(before + 1);
     expect(failedCalls(), "counted under one call and one status only").toBe(beforeUnderAnyLabels + 1);
+  });
+
+  it("a call that succeeds after a retry counts nothing", async () => {
+    const { user, job, step, finished } = await userWithJob();
+    const before = failedCalls();
+    runpod.script({ statuses: [UNAVAILABLE, completed(job.seed)] });
+
+    await step();
+    const afterTheStep = Date.now();
+
+    expect(statusRequests(), "the failed attempt and the retry").toBe(2);
+    await expect.poll(() => finished("completed")).toBe(1);
+    await testProcessPushedSince(afterTheStep, user);
+    expect(failedCalls()).toBe(before);
+  });
+
+  it("a 404 on status, which the Job follower reads as result expired, is a failed Job and not a failed call", async () => {
+    const { user, step, finished } = await userWithJob();
+    const before = failedCalls();
+    runpod.script({ statuses: [{ status: 404, body: { error: "job not found" } }] });
+
+    await step();
+    const afterTheStep = Date.now();
+
+    await expect.poll(() => finished("failed")).toBe(1);
+    await testProcessPushedSince(afterTheStep, user);
+    expect(failedCalls()).toBe(before);
   });
 });

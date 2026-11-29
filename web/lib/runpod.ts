@@ -35,6 +35,12 @@ function retryable(status: number) {
   return status === 429 || status >= 500;
 }
 
+const JOB_UNKNOWN_TO_RUNPOD = 404;
+
+function saysTheResultExpired(call: RunpodCall, status: number | undefined) {
+  return call === "status" && status === JOB_UNKNOWN_TO_RUNPOD;
+}
+
 export function runpodClient(
   config: Pick<Config, "runpodApiBase" | "runpodApiKey"> = appConfig(),
   retryDelaysMs: readonly number[] = RETRY_DELAYS_MS,
@@ -58,7 +64,7 @@ export function runpodClient(
           (safeToRepeat ? retryable(status) : status === 429) &&
           attempt < retryDelaysMs.length;
         if (!again) {
-          recordRunpodCallFailed(name, status);
+          if (!saysTheResultExpired(name, status)) recordRunpodCallFailed(name, status);
           throw error;
         }
         await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt]));
