@@ -145,8 +145,8 @@ The app counts what happens to Jobs and pushes the counts to Grafana Cloud over 
 - `site.jobs.counted` and `site.limit` are gauges: the Jobs counted against the Site limit in the last 24 hours, and the
   configured Site limit. Every copy of the app reads both when a push is collected, so dashboard queries take the
   maximum across instances. The count is read from the database with the service key (Jobs Runpod refused left out,
-  as when the limit is enforced). If the read fails, or takes longer than the push interval (30 seconds at most),
-  that push goes out without `site.jobs.counted`; a failed read is logged like a failed push.
+  as when the limit is enforced). If the read fails, or takes longer than 5 seconds (or than the push interval, if
+  that is shorter), that push goes out without `site.jobs.counted`; a failed read is logged like a failed push.
 - A Job is counted once, when the Job follower marks it finished, by the copy of the app whose update changed the row.
   A Job that Runpod refuses at submit is not a finished Job.
 - A Job turned away by the User limit or the Site limit is counted as refused where the Jobs route answers 429,

@@ -232,7 +232,7 @@ function running(): Running | null {
 function start(settings: MetricsConfig | null): Running | "off" {
   if (!settings) return "off";
   const exporter = reportingFailedPushes(new OTLPMetricExporter(), (reason) =>
-    logOccasionally(state, `a push to Grafana Cloud failed (${reason}); a later failure is logged at most every 10 minutes`),
+    logOccasionally(state, `a push to Grafana Cloud failed (${reason}); a later failure is logged at most every ${LOG_AT_MOST_EVERY_MS / 60_000} minutes`),
   );
   const reader = new PeriodicExportingMetricReader({ exporter, exportIntervalMillis: settings.pushIntervalMs });
   const provider = new MeterProvider({
