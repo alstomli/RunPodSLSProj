@@ -18,6 +18,16 @@ export const JOB_OUTCOMES = ["completed", "failed", "cancelled"] as const;
 
 export type JobOutcome = (typeof JOB_OUTCOMES)[number];
 
+export const FAILURE_REASONS = [
+  "worker_error",
+  "timed_out",
+  "failed_on_runpod",
+  "result_expired",
+  "never_reached_runpod",
+] as const;
+
+export type FailureReason = (typeof FAILURE_REASONS)[number];
+
 type MetricDefinition = {
   name: string;
   kind: "counter";
@@ -34,12 +44,14 @@ export const METRICS = {
     unit: "",
     description: "Jobs that completed, failed or were cancelled",
     namesUser: true,
-    labels: { outcome: JOB_OUTCOMES },
+    labels: { outcome: JOB_OUTCOMES, reason: FAILURE_REASONS },
   },
 } as const satisfies Record<string, MetricDefinition>;
 
-export function recordJobFinished(userId: string, outcome: JobOutcome) {
-  record(({ jobsFinished }) => jobsFinished.add(1, { [USER_ID_LABEL]: userId, outcome }));
+export function recordJobFinished(userId: string, outcome: "failed", reason: FailureReason): void;
+export function recordJobFinished(userId: string, outcome: Exclude<JobOutcome, "failed">): void;
+export function recordJobFinished(userId: string, outcome: JobOutcome, reason?: FailureReason) {
+  record(({ jobsFinished }) => jobsFinished.add(1, { [USER_ID_LABEL]: userId, outcome, ...(reason && { reason }) }));
 }
 
 export function startMetrics() {
