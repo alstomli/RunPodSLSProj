@@ -4,6 +4,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { config } from "@/lib/config";
 import { IMAGES_TABLE, toImageView, type ImageRow } from "@/lib/images";
 import { refusalMessage, storeJobWithinLimits, type LimitCheck } from "@/lib/limits";
+import { recordJobRefused } from "@/lib/metrics";
 import { runpodClient } from "@/lib/runpod";
 import { serviceClient } from "@/lib/service-client";
 import { notSignedIn, requestSession } from "@/lib/session";
@@ -35,6 +36,7 @@ export async function POST(request: NextRequest) {
     return couldNotSave();
   }
   if (!check.allowed) {
+    recordJobRefused(session.user.id, check.limit);
     return session.respond(
       NextResponse.json(
         { error: refusalMessage(check.limit, jobLimits), limit: check.limit, retryAt: check.retryAt },
