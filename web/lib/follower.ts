@@ -2,7 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { UNFINISHED_STATUSES } from "./image-view";
 import { IMAGES_BUCKET, IMAGES_TABLE, imageFilePath, type ImageRow } from "./images";
-import { recordJobFinished } from "./metrics";
+import { recordJobFinished, recordJobTimes, type JobTimes } from "./metrics";
 import { deleteExpiredImages, pruneCountedJobs, type RetentionOptions } from "./retention";
 import { serviceClient } from "./service-client";
 import { runpodClient, RunpodError, type Runpod, type RunpodJob, type RunpodStatus } from "./runpod";
@@ -85,9 +85,11 @@ const OUTCOMES: { [S in RunpodStatus]: (job: RunpodJob) => Outcome } = {
 
 async function followJob(service: SupabaseClient, runpod: Runpod, row: ImageRow) {
   let outcome: Outcome;
+  let times: JobTimes = {};
   try {
     const job = await runpod.status(row.runpod_job_id!);
     outcome = OUTCOMES[job.status](job);
+    times = { waitSeconds: job.waitSeconds, runSeconds: job.runSeconds };
   } catch (error) {
     if (error instanceof RunpodError && error.status === 404) {
       outcome = { status: "failed", reason: RESULT_EXPIRED };
@@ -95,16 +97,16 @@ async function followJob(service: SupabaseClient, runpod: Runpod, row: ImageRow)
       throw error;
     }
   }
-  await record(service, row, outcome);
+  if (await record(service, row, outcome)) recordJobTimes(times);
 }
 
-async function record(service: SupabaseClient, row: ImageRow, outcome: Outcome) {
+async function record(service: SupabaseClient, row: ImageRow, outcome: Outcome): Promise<boolean> {
   const finishedAt = () => new Date().toISOString();
   switch (outcome.status) {
     case "in_queue":
     case "in_progress":
       if (outcome.status !== row.status) await updateUnfinished(service, row, { status: outcome.status });
-      return;
+      return false;
     case "completed": {
       const path = imageFilePath(row.user_id, row.id);
       const upload = await service.storage
@@ -112,14 +114,16 @@ async function record(service: SupabaseClient, row: ImageRow, outcome: Outcome) 
         .upload(path, outcome.png, { contentType: "image/png", upsert: true });
       if (upload.error) throw new Error(`Couldn't store the PNG: ${upload.error.message}`);
       const changes = { status: "completed", file_path: path, error: null, finished_at: finishedAt() } as const;
-      if (await updateUnfinished(service, row, changes)) recordJobFinished(row.user_id, "completed");
-      return;
+      if (!(await updateUnfinished(service, row, changes))) return false;
+      recordJobFinished(row.user_id, "completed");
+      return true;
     }
     case "failed":
     case "cancelled": {
       const changes = { status: outcome.status, error: outcome.reason, finished_at: finishedAt() };
-      if (await updateUnfinished(service, row, changes)) recordJobFinished(row.user_id, outcome.status);
-      return;
+      if (!(await updateUnfinished(service, row, changes))) return false;
+      recordJobFinished(row.user_id, outcome.status);
+      return true;
     }
   }
 }

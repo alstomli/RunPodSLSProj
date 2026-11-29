@@ -1,6 +1,6 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import type { Counter, Meter } from "@opentelemetry/api";
+import type { Counter, Histogram, Meter } from "@opentelemetry/api";
 import { OTLPMetricExporter } from "@opentelemetry/exporter-metrics-otlp-http";
 import { resourceFromAttributes } from "@opentelemetry/resources";
 import { ExportResultCode } from "@opentelemetry/core";
@@ -20,12 +20,14 @@ export type JobOutcome = (typeof JOB_OUTCOMES)[number];
 
 type MetricDefinition = {
   name: string;
-  kind: "counter";
+  kind: "counter" | "histogram";
   unit: string;
   description: string;
   namesUser: boolean;
   labels: Record<string, readonly string[]>;
 };
+
+export const JOB_TIME_BUCKETS_SECONDS = [1, 2, 5, 10, 20, 30, 60, 120, 300, 600] as const;
 
 export const METRICS = {
   jobsFinished: {
@@ -36,10 +38,35 @@ export const METRICS = {
     namesUser: true,
     labels: { outcome: JOB_OUTCOMES },
   },
+  jobWait: {
+    name: "job.wait",
+    kind: "histogram",
+    unit: "s",
+    description: "Wait of finished Jobs: from Runpod accepting a Job until a Worker starts it",
+    namesUser: false,
+    labels: {},
+  },
+  jobRun: {
+    name: "job.run",
+    kind: "histogram",
+    unit: "s",
+    description: "Run time of finished Jobs: how long a Worker spent on a Job",
+    namesUser: false,
+    labels: {},
+  },
 } as const satisfies Record<string, MetricDefinition>;
 
 export function recordJobFinished(userId: string, outcome: JobOutcome) {
   record(({ jobsFinished }) => jobsFinished.add(1, { [USER_ID_LABEL]: userId, outcome }));
+}
+
+export type JobTimes = { waitSeconds?: number; runSeconds?: number };
+
+export function recordJobTimes({ waitSeconds, runSeconds }: JobTimes) {
+  record(({ jobWait, jobRun }) => {
+    if (waitSeconds !== undefined) jobWait.record(waitSeconds);
+    if (runSeconds !== undefined) jobRun.record(runSeconds);
+  });
 }
 
 export function startMetrics() {
@@ -65,7 +92,7 @@ export async function stopMetrics(timeLimitMs = LAST_PUSH_TIME_LIMIT_MS) {
   }
 }
 
-type Instruments = { jobsFinished: Counter };
+type Instruments = { jobsFinished: Counter; jobWait: Histogram; jobRun: Histogram };
 
 type Running = { provider: MeterProvider; instruments: Instruments; stopping: boolean; lastLoggedAt: number | undefined };
 
@@ -133,7 +160,15 @@ function start(settings: MetricsConfig | null): Running | "off" {
 }
 
 function instruments(meter: Meter): Instruments {
-  return { jobsFinished: counter(meter, METRICS.jobsFinished) };
+  return {
+    jobsFinished: counter(meter, METRICS.jobsFinished),
+    jobWait: jobTimeHistogram(meter, METRICS.jobWait),
+    jobRun: jobTimeHistogram(meter, METRICS.jobRun),
+  };
+}
+
+function jobTimeHistogram(meter: Meter, { name, unit, description }: MetricDefinition) {
+  return meter.createHistogram(name, { unit, description, advice: { explicitBucketBoundaries: [...JOB_TIME_BUCKETS_SECONDS] } });
 }
 
 function counter(meter: Meter, { name, unit, description }: MetricDefinition) {
