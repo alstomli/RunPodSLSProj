@@ -1,58 +1,23 @@
-import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
-import { processPendingJobs } from "@/lib/follower";
-import { Browser, createUser, serviceSupabase } from "./app";
-import { FakeGrafana } from "./fake-grafana";
-import { FakeRunpod, status } from "./fake-runpod";
-
-const PNG = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.from("job times image")]);
-
-const JOBS_FINISHED = "jobs.finished";
-const WAIT = "job.wait";
-const RUN_TIME = "job.run";
+import { describe, expect, it } from "vitest";
+import { serviceSupabase } from "./app";
+import { status } from "./fake-runpod";
+import { completed as completedWith, fakesForThisFile, pushedSince, RUN_TIME, userWithJob as userWithAJob, WAIT } from "./metrics-helpers";
 
 const RUNPOD_DOCUMENTED_STATUS_REPLY = { delayTime: 31618, executionTime: 1437 };
 
-let runpod: FakeRunpod;
-let grafana: FakeGrafana;
-
-beforeAll(async () => {
-  runpod = await FakeRunpod.start(inject("runpodPort"));
-  grafana = await FakeGrafana.start({ port: inject("grafanaPort") });
-});
-
-afterAll(async () => {
-  await runpod.close();
-  await grafana.close();
-});
-
-function completedWith(seed: number, figures: Record<string, unknown>) {
-  return status("COMPLETED", {
-    output: { image_base64: PNG.toString("base64"), prompt: "x", width: 1024, height: 1024, steps: 28, guidance: 3.5, seed },
-    ...figures,
-  });
-}
+const fakes = fakesForThisFile();
 
 function recorded(metric: string) {
-  const histogram = grafana.histogram(metric);
+  const histogram = fakes.grafana.histogram(metric);
   const upTo = (seconds: number) => histogram?.buckets.find((bucket) => bucket.upTo === seconds)?.count ?? 0;
   return { count: histogram?.count ?? 0, sum: histogram?.sum ?? 0, upTo };
 }
 
 async function userWithJob() {
-  const user = await createUser();
-  const browser = new Browser();
-  await browser.signIn(user);
-  runpod.script({});
-  const response = await browser.post("/api/jobs", { prompt: "a slow heron" });
-  expect(response.status).toBe(201);
-  const job = await response.json();
-  const step = () => processPendingJobs({ userId: user.id });
+  const { user, job, step, finishedInAnyWay } = await userWithAJob(fakes, "a slow heron");
   const pushedAfterFinishing = async () => {
-    await expect.poll(() => grafana.counter(JOBS_FINISHED, { "user.id": user.id }), { message: "the finished Job reached Grafana Cloud" }).toBe(1);
-    const afterFinishing = Date.now();
-    await expect
-      .poll(() => grafana.reportedAt(JOBS_FINISHED, { "user.id": user.id }), { message: "a push made after the Job finished" })
-      .toBeGreaterThan(afterFinishing);
+    await expect.poll(finishedInAnyWay, { message: "the finished Job reached Grafana Cloud" }).toBe(1);
+    await pushedSince(fakes, Date.now(), user);
   };
   const row = async () => {
     const { data } = await serviceSupabase().from("images").select("status").eq("id", job.id).single();
@@ -66,7 +31,7 @@ describe("Wait and run time, as Grafana Cloud receives them", () => {
     const { job, step } = await userWithJob();
     const waitBefore = recorded(WAIT);
     const runBefore = recorded(RUN_TIME);
-    runpod.script({ statuses: [status("IN_PROGRESS"), completedWith(job.seed, RUNPOD_DOCUMENTED_STATUS_REPLY)] });
+    fakes.runpod.script({ statuses: [status("IN_PROGRESS"), completedWith(job.seed, RUNPOD_DOCUMENTED_STATUS_REPLY)] });
 
     await step();
     await step();
@@ -84,20 +49,20 @@ describe("Wait and run time, as Grafana Cloud receives them", () => {
   it("has buckets from 1 second to 10 minutes", () => {
     const bounds = [1, 2, 5, 10, 20, 30, 60, 120, 300, 600, Infinity];
 
-    expect(grafana.histogram(WAIT)?.buckets.map((bucket) => bucket.upTo)).toEqual(bounds);
-    expect(grafana.histogram(RUN_TIME)?.buckets.map((bucket) => bucket.upTo)).toEqual(bounds);
+    expect(fakes.grafana.histogram(WAIT)?.buckets.map((bucket) => bucket.upTo)).toEqual(bounds);
+    expect(fakes.grafana.histogram(RUN_TIME)?.buckets.map((bucket) => bucket.upTo)).toEqual(bounds);
   });
 
   it("carries no User id and no other label", () => {
-    expect(grafana.labelNames(WAIT)).toEqual([]);
-    expect(grafana.labelNames(RUN_TIME)).toEqual([]);
+    expect(fakes.grafana.labelNames(WAIT)).toEqual([]);
+    expect(fakes.grafana.labelNames(RUN_TIME)).toEqual([]);
   });
 
   it("a reply with only the run time records no Wait, and the Job is still followed to its end", async () => {
     const { job, step, pushedAfterFinishing, row } = await userWithJob();
     const waitBefore = recorded(WAIT);
     const runBefore = recorded(RUN_TIME);
-    runpod.script({ statuses: [completedWith(job.seed, { executionTime: 2500 })] });
+    fakes.runpod.script({ statuses: [completedWith(job.seed, { executionTime: 2500 })] });
 
     await step();
 
@@ -112,7 +77,7 @@ describe("Wait and run time, as Grafana Cloud receives them", () => {
     const { job, step, pushedAfterFinishing, row } = await userWithJob();
     const waitBefore = recorded(WAIT);
     const runBefore = recorded(RUN_TIME);
-    runpod.script({ statuses: [completedWith(job.seed, {})] });
+    fakes.runpod.script({ statuses: [completedWith(job.seed, {})] });
 
     await step();
 
@@ -126,7 +91,7 @@ describe("Wait and run time, as Grafana Cloud receives them", () => {
     const { job, step, pushedAfterFinishing, row } = await userWithJob();
     const waitBefore = recorded(WAIT);
     const runBefore = recorded(RUN_TIME);
-    runpod.script({ statuses: [completedWith(job.seed, { delayTime: "31618", executionTime: -1437 })] });
+    fakes.runpod.script({ statuses: [completedWith(job.seed, { delayTime: "31618", executionTime: -1437 })] });
 
     await step();
 
@@ -140,7 +105,7 @@ describe("Wait and run time, as Grafana Cloud receives them", () => {
     const { step } = await userWithJob();
     const waitBefore = recorded(WAIT);
     const runBefore = recorded(RUN_TIME);
-    runpod.script({ statuses: [status("FAILED", { error: "CUDA out of memory", delayTime: 4000, executionTime: 800 })] });
+    fakes.runpod.script({ statuses: [status("FAILED", { error: "CUDA out of memory", delayTime: 4000, executionTime: 800 })] });
 
     await step();
 
@@ -152,7 +117,7 @@ describe("Wait and run time, as Grafana Cloud receives them", () => {
     const { job, step, pushedAfterFinishing } = await userWithJob();
     const waitBefore = recorded(WAIT);
     const runBefore = recorded(RUN_TIME);
-    runpod.script({ statuses: [completedWith(job.seed, RUNPOD_DOCUMENTED_STATUS_REPLY)] });
+    fakes.runpod.script({ statuses: [completedWith(job.seed, RUNPOD_DOCUMENTED_STATUS_REPLY)] });
 
     await Promise.all([step(), step(), step()]);
     await step();

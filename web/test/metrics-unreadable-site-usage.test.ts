@@ -2,10 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { FakeGrafana } from "./fake-grafana";
 import { LOCAL_SITE_LIMIT } from "./global-setup";
-
-const SITE_LIMIT = "site.limit";
-const SITE_JOBS_COUNTED = "site.jobs.counted";
-const JOBS_FINISHED = "jobs.finished";
+import { JOBS_FINISHED, SITE_JOBS_COUNTED, SITE_LIMIT } from "./metrics-helpers";
 
 let grafana: FakeGrafana;
 

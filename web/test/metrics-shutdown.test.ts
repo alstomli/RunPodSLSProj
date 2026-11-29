@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { recordJobFinished, stopMetrics } from "@/lib/metrics";
 import { FakeGrafana } from "./fake-grafana";
+import { JOBS_FINISHED } from "./metrics-helpers";
 
 let grafana: FakeGrafana;
 
@@ -16,7 +17,7 @@ afterAll(async () => {
 describe("a clean shutdown", () => {
   it("makes one last push before it finishes, and nothing is recorded after it", async () => {
     const userId = randomUUID();
-    const finished = () => grafana.counter("jobs.finished", { "user.id": userId });
+    const finished = () => grafana.counter(JOBS_FINISHED, { "user.id": userId });
     recordJobFinished(userId, "completed");
 
     await stopMetrics();

@@ -1,37 +1,26 @@
-import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { processPendingJobs } from "@/lib/follower";
 import { stopMetrics } from "@/lib/metrics";
 import { Browser, createUser } from "./app";
-import { FakeGrafana } from "./fake-grafana";
-import { FakeRunpod, status } from "./fake-runpod";
+import { status } from "./fake-runpod";
+import { fakesForThisFile } from "./metrics-helpers";
 import { TEST_PUSH_INTERVAL_MS } from "./global-setup";
 
-let runpod: FakeRunpod;
-let grafana: FakeGrafana;
-
-beforeAll(async () => {
-  runpod = await FakeRunpod.start(inject("runpodPort"));
-  grafana = await FakeGrafana.start({ port: inject("grafanaPort") });
-});
-
-afterAll(async () => {
-  await runpod.close();
-  await grafana.close();
-});
+const fakes = fakesForThisFile();
 
 describe("when Grafana Cloud refuses or can't be reached", () => {
   it("a follower run still finishes its Job, and the failed pushes are logged once, not once per push", async () => {
-    grafana.answerWith(400);
+    fakes.grafana.answerWith(400);
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const user = await createUser();
     const browser = new Browser();
     await browser.signIn(user);
-    runpod.script({ statuses: [status("CANCELLED")] });
+    fakes.runpod.script({ statuses: [status("CANCELLED")] });
     const job = await (await browser.post("/api/jobs", { prompt: "a quiet lake" })).json();
 
     await processPendingJobs({ userId: user.id });
     await expect
-      .poll(() => grafana.refused.filter((push) => push.text.includes(user.id)).length, {
+      .poll(() => fakes.grafana.refused.filter((push) => push.text.includes(user.id)).length, {
         timeout: 10_000,
         message: "refused pushes from this process; the test server's pushes never name this User",
       })
@@ -45,7 +34,7 @@ describe("when Grafana Cloud refuses or can't be reached", () => {
   });
 
   it("a clean shutdown gives up on the last push after its time limit", async () => {
-    await grafana.close();
+    await fakes.grafana.close();
     const timeLimitMs = 3 * TEST_PUSH_INTERVAL_MS;
     const started = Date.now();
 

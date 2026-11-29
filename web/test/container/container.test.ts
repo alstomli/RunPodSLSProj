@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import http from "node:http";
 import { promisify } from "node:util";
 import { describe, expect, inject, it } from "vitest";
+import { METRICS } from "@/lib/metrics";
 import { appUrl, Browser, createUser } from "../app";
 import { FakeGrafana, TEST_GRAFANA } from "../fake-grafana";
 import { freePort } from "../global-setup";
@@ -145,7 +146,7 @@ describe("a container with the Grafana Cloud variables", () => {
       const stopping = Date.now();
       await dockerWhileTheFakesAnswer("stop", "--time", String(DOCKER_KILLS_AFTER_SECONDS), follower.container);
 
-      expect(grafana.counter("jobs.finished", { "user.id": user.id, outcome: "cancelled" })).toBe(1);
+      expect(grafana.counter(METRICS.jobsFinished.name, { "user.id": user.id, outcome: "cancelled" })).toBe(1);
       expect(grafana.refused, "pushes without the right credentials or path").toEqual([]);
       expect(Date.now() - stopping, "stopped by its own handler, not killed by Docker").toBeLessThan(DOCKER_KILLS_AFTER_SECONDS * 1000);
       const exit = await dockerWhileTheFakesAnswer("inspect", "--format", "{{.State.ExitCode}}", follower.container);

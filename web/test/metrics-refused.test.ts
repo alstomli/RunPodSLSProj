@@ -1,33 +1,18 @@
 import { NextRequest } from "next/server";
-import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { processPendingJobs } from "@/lib/follower";
 import { appUrl, Browser, createUser, putPastJobs } from "./app";
-import { FakeGrafana } from "./fake-grafana";
-import { FakeRunpod } from "./fake-runpod";
+import { fakesForThisFile, JOBS_FINISHED, JOBS_REFUSED } from "./metrics-helpers";
 
 const HOUR = 60 * 60_000;
 const USER_LIMIT = 20;
-
-const JOBS_REFUSED = "jobs.refused";
-const JOBS_FINISHED = "jobs.finished";
 
 vi.mock("next/server", async (original) => ({
   ...(await original<typeof import("next/server")>()),
   connection: async () => undefined,
 }));
 
-let runpod: FakeRunpod;
-let grafana: FakeGrafana;
-
-beforeAll(async () => {
-  runpod = await FakeRunpod.start(inject("runpodPort"));
-  grafana = await FakeGrafana.start({ port: inject("grafanaPort") });
-});
-
-afterAll(async () => {
-  await runpod.close();
-  await grafana.close();
-});
+const fakes = fakesForThisFile();
 
 async function signedInWithPastJobs(count: number) {
   const user = await createUser();
@@ -37,9 +22,9 @@ async function signedInWithPastJobs(count: number) {
     user,
     Array.from({ length: count }, (_, i) => ({ createdAt: new Date(Date.now() - 23 * HOUR + i * 60_000) })),
   );
-  runpod.script({});
-  const refused = (limit?: string) => grafana.counter(JOBS_REFUSED, { "user.id": user.id, ...(limit ? { limit } : {}) });
-  const finished = () => grafana.counter(JOBS_FINISHED, { "user.id": user.id });
+  fakes.runpod.script({});
+  const refused = (limit?: string) => fakes.grafana.counter(JOBS_REFUSED, { "user.id": user.id, ...(limit ? { limit } : {}) });
+  const finished = () => fakes.grafana.counter(JOBS_FINISHED, { "user.id": user.id });
   return { user, browser, refused, finished };
 }
 
@@ -97,6 +82,6 @@ describe("Jobs refused, as Grafana Cloud receives them", () => {
     expect(refused(), "counted under one limit only").toBe(1);
     expect(finished(), "Jobs finished for the refused User").toBeUndefined();
     expect(other.refused(), "the User whose Job filled the site was refused nothing").toBeUndefined();
-    expect(runpod.requests, "nothing reached Runpod").toHaveLength(0);
+    expect(fakes.runpod.requests, "nothing reached Runpod").toHaveLength(0);
   });
 });
