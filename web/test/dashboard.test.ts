@@ -1,0 +1,207 @@
+import fs from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { METRICS, USER_ID_LABEL } from "@/lib/metrics";
+
+const DASHBOARD_FILE = path.resolve(__dirname, "..", "grafana", "owner-dashboard.json");
+
+const MIN_SCHEMA_VERSION = 39;
+
+const PROMETHEUS_KEYWORDS = new Set(["by", "without", "on", "ignoring", "group_left", "group_right", "bool", "offset", "and", "or", "unless"]);
+
+const LABELS_ON_EVERY_SERIES = ["job", "instance", "service_name", "service_instance_id"];
+
+type Definition = (typeof METRICS)[keyof typeof METRICS];
+
+type Dashboard = {
+  id?: unknown;
+  schemaVersion?: unknown;
+  templating?: { list?: { type?: string; name?: string; query?: string }[] };
+  panels?: Panel[];
+};
+
+type Panel = {
+  title?: string;
+  type?: string;
+  datasource?: { type?: string; uid?: string };
+  targets?: { expr?: string; datasource?: { type?: string; uid?: string } }[];
+};
+
+function prometheusName(otlpName: string) {
+  return otlpName.replace(/[.-]/g, "_");
+}
+
+function seriesNames(definition: Definition): string[] {
+  let base = prometheusName(definition.name);
+  if (definition.unit === "s") base += "_seconds";
+  else if (definition.unit !== "") throw new Error(`${definition.name} has the unit "${definition.unit}", which the dashboard test doesn't know how Grafana converts`);
+  if (definition.kind === "counter") return [`${base}_total`];
+  if (definition.kind === "gauge") return [base];
+  return [`${base}_bucket`, `${base}_sum`, `${base}_count`];
+}
+
+function labelValues(definition: Definition): Map<string, readonly string[]> {
+  const labels = new Map<string, readonly string[]>(Object.entries(definition.labels).map(([name, values]) => [prometheusName(name), values]));
+  if (definition.namesUser) labels.set(prometheusName(USER_ID_LABEL), []);
+  return labels;
+}
+
+function allowedLabels(definition: Definition, series: string) {
+  const labels = new Set([...labelValues(definition).keys(), ...LABELS_ON_EVERY_SERIES]);
+  if (series.endsWith("_bucket")) labels.add("le");
+  return labels;
+}
+
+const DEFINITIONS = Object.values(METRICS);
+
+function parseQuery(expr: string) {
+  const labels = new Set<string>();
+  const matchers: { label: string; operator: string; value: string }[] = [];
+  let rest = expr.replace(/\{([^}]*)\}/g, (_, body: string) => {
+    for (const match of body.matchAll(/([a-zA-Z_][a-zA-Z0-9_]*)\s*(=~|!~|!=|=)\s*"([^"]*)"/g)) {
+      labels.add(match[1]);
+      matchers.push({ label: match[1], operator: match[2], value: match[3] });
+    }
+    return "";
+  });
+  rest = rest.replace(/\b(?:by|without|on|ignoring|group_left|group_right)\s*\(([^)]*)\)/g, (_, list: string) => {
+    for (const name of list.split(",").map((item) => item.trim()).filter(Boolean)) labels.add(name);
+    return "";
+  });
+  rest = rest.replace(/\[[^\]]*\]/g, "").replace(/"[^"]*"/g, "").replace(/\$\w+/g, "");
+  const names = [...rest.matchAll(/\b[a-zA-Z_:][a-zA-Z0-9_:]*\b(?!\s*\()/g)].map((match) => match[0]).filter((name) => !PROMETHEUS_KEYWORDS.has(name));
+  return { names, labels, matchers };
+}
+
+function problemsWith(dashboard: Dashboard): string[] {
+  const problems: string[] = [];
+  const known = new Map<string, Definition>();
+  for (const definition of DEFINITIONS) for (const series of seriesNames(definition)) known.set(series, definition);
+  const queried = new Set<string>();
+
+  if (typeof dashboard.schemaVersion !== "number" || dashboard.schemaVersion < MIN_SCHEMA_VERSION) problems.push("schemaVersion is missing or too old");
+  if (dashboard.id !== null && dashboard.id !== undefined) problems.push("the dashboard has a fixed id");
+  const variable = dashboard.templating?.list?.find((item) => item.type === "datasource" && item.query === "prometheus" && item.name === "datasource");
+  if (!variable) problems.push("no data source variable named datasource of type prometheus");
+
+  const panels = dashboard.panels ?? [];
+  for (const panel of panels) {
+    const title = panel.title ?? "(untitled)";
+    if (/cold start/i.test(title)) problems.push(`panel "${title}" is titled with Cold start; the glossary says Wait`);
+    const sources = [panel.datasource, ...(panel.targets ?? []).map((target) => target.datasource)];
+    for (const source of sources) {
+      if (source?.type !== "prometheus" || source.uid !== "${datasource}") problems.push(`panel "${title}" doesn't use the data source variable`);
+    }
+    if (!panel.targets?.length) problems.push(`panel "${title}" has no query`);
+    for (const target of panel.targets ?? []) {
+      const { names, labels, matchers } = parseQuery(target.expr ?? "");
+      if (names.length === 0) problems.push(`panel "${title}" has a query with no metric`);
+      const allowed = new Set<string>();
+      const values = new Map<string, readonly string[]>();
+      for (const name of names) {
+        const definition = known.get(name);
+        if (!definition) {
+          problems.push(`panel "${title}" queries ${name}, which the app doesn't emit`);
+          continue;
+        }
+        queried.add(name);
+        for (const label of allowedLabels(definition, name)) allowed.add(label);
+        for (const [label, list] of labelValues(definition)) values.set(label, list);
+      }
+      for (const label of labels) {
+        if (!allowed.has(label)) problems.push(`panel "${title}" uses the label ${label}, which the app doesn't emit`);
+      }
+      for (const { label, operator, value } of matchers) {
+        const list = values.get(label);
+        if ((operator === "=" || operator === "!=") && list && list.length > 0 && !list.includes(value)) {
+          problems.push(`panel "${title}" matches ${label}="${value}", which the app never emits`);
+        }
+      }
+    }
+  }
+
+  for (const definition of DEFINITIONS) {
+    if (!seriesNames(definition).some((series) => queried.has(series))) problems.push(`no panel shows ${definition.name}`);
+  }
+  return problems;
+}
+
+function load(): Dashboard {
+  return JSON.parse(fs.readFileSync(DASHBOARD_FILE, "utf8"));
+}
+
+function withFirstQueryEdited(edit: (expr: string) => string) {
+  const dashboard = load();
+  const target = dashboard.panels?.flatMap((panel) => panel.targets ?? []).find((query) => query.expr);
+  if (!target?.expr) throw new Error("the dashboard has no query");
+  target.expr = edit(target.expr);
+  return dashboard;
+}
+
+describe("the Owner's dashboard", () => {
+  it("queries only series the app emits, with labels it emits, and shows every metric", () => {
+    expect(problemsWith(load())).toEqual([]);
+  });
+
+  it("has the six panels, with Wait titled Wait", () => {
+    const panels = load().panels ?? [];
+    expect(panels).toHaveLength(6);
+    expect(panels.map((panel) => panel.title).some((title) => /\bWait\b/.test(title ?? ""))).toBe(true);
+  });
+
+  it("names the series Grafana makes from each definition", () => {
+    expect(DEFINITIONS.flatMap(seriesNames).sort()).toEqual(
+      [
+        "follower_runs_failed_total",
+        "job_run_seconds_bucket",
+        "job_run_seconds_count",
+        "job_run_seconds_sum",
+        "job_wait_seconds_bucket",
+        "job_wait_seconds_count",
+        "job_wait_seconds_sum",
+        "jobs_finished_total",
+        "jobs_refused_total",
+        "runpod_calls_failed_total",
+        "site_jobs_counted",
+        "site_limit",
+      ].sort(),
+    );
+  });
+
+  it("fails on a metric name the app doesn't emit", () => {
+    const problems = problemsWith(withFirstQueryEdited((expr) => `${expr} + jobs_finished`));
+    expect(problems.join("\n")).toContain("jobs_finished, which the app doesn't emit");
+  });
+
+  it("fails on a label name the app doesn't emit", () => {
+    const dashboard = load();
+    const target = dashboard.panels?.flatMap((panel) => panel.targets ?? []).find((query) => query.expr?.includes("jobs_finished_total"));
+    if (!target?.expr) throw new Error("no jobs_finished_total query");
+    target.expr = target.expr.replace(/sum by \(/, "sum by (email, ");
+    expect(problemsWith(dashboard).join("\n")).toContain("the label email");
+  });
+
+  it("fails on a label value the app never emits", () => {
+    const dashboard = load();
+    const target = dashboard.panels?.flatMap((panel) => panel.targets ?? []).find((query) => query.expr?.includes('outcome="failed"'));
+    if (!target?.expr) throw new Error("no query for failed Jobs");
+    target.expr = target.expr.replace('outcome="failed"', 'outcome="errored"');
+    expect(problemsWith(dashboard).join("\n")).toContain('outcome="errored"');
+  });
+
+  it("fails on a hard-coded data source, which would stop it importing into another stack", () => {
+    const dashboard = load();
+    const panel = dashboard.panels?.[0];
+    if (!panel) throw new Error("no panel");
+    panel.datasource = { type: "prometheus", uid: "abc123" };
+    expect(problemsWith(dashboard).join("\n")).toContain("doesn't use the data source variable");
+  });
+
+  it("fails when a metric the app defines is shown nowhere", () => {
+    const dashboard = load();
+    for (const panel of dashboard.panels ?? []) {
+      panel.targets = (panel.targets ?? []).filter((target) => !target.expr?.includes("follower_runs_failed_total"));
+    }
+    expect(problemsWith(dashboard).join("\n")).toContain("no panel shows follower.runs.failed");
+  });
+});
