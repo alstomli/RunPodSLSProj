@@ -22,7 +22,7 @@ Before running, testing or writing code in `web/`, read `docs/agents/web-dev.md`
 
 ### Worker
 
-The Worker (handler, image definition, requirements, tests) lives in `worker/`, and the command-line client that calls the Endpoint in `worker/client/`. Before running or testing either, read `worker/README.md`.
+The Worker (handler, image definition, requirements, tests) lives in `worker/`. Before running or testing it, read `worker/README.md`.
 
 ### Database
 
