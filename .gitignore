@@ -7,7 +7,6 @@ __pycache__/
 *.pyc
 /images/
 /worker/images/
-/worker/client/images/
 .pytest_cache/
 supabase/.temp/
 .claude/worktrees/
