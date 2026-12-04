@@ -11,7 +11,9 @@ says why.
   `ENDPOINT_NAME`, `flux_dev_worker_v2`) with the Endpoint's settings, the init hook that loads
   FLUX once per Worker, and the checks on a Job's settings
 - `requirements.txt` the Python libraries uploaded with the code; PyTorch comes from Runpod's
-  container image and is left out of the upload
+  container image and is left out of the upload. `runpod` must not be listed: a deploy copies in
+  the `runpod` package of the `rp` command that runs it, so the Worker gets the version that
+  step 1 of Deploying installs
 - `.runpodignore` an allow-list, so a deploy uploads only `handler.py` and `requirements.txt`
 - `test_handler.py` the handler's tests
 
