@@ -1,6 +1,6 @@
 # Writing a pull request
 
-Every PR body fills every section of `.github/pull_request_template.md`, in its order. A section with nothing to say states that and why ("None: docs only"), so a reviewer can tell an empty section from a forgotten one. End the body with the attribution line your instructions give.
+Every PR is created with the `/mattpocock-skills:pr` skill: invoke it to write the body before running `gh pr create`, and again before editing a PR body. The body follows the skill's structure (Summary, Evidence, Merge Danger). The notes below say what this repo needs inside those sections: breaking changes go under **Merge Danger**, screenshots under **Evidence**.
 
 Merging to `main` publishes a new image under its commit SHA, and the Owner decides when the pod runs it by deploying that SHA (ADR-0005, ADR-0007), so the body is the last place a reviewer sees what the deploy will do to the running site.
 
@@ -12,7 +12,7 @@ A change is **breaking** when something that worked before the merge behaves dif
 - **Schema and permissions:** migrations, row-level security, Storage policies or grants that change what an existing session, key or script may do.
 - **API:** a route's new status codes, response fields, required inputs or removed paths.
 - **Start-up and configuration:** a new or changed environment variable, a new start-up check that can stop the server, a new use of the service key.
-- **Deploy order:** code that fails until a migration or a hosted setting is applied. Name the order in **Before deploying**.
+- **Deploy order:** code that fails until a migration or a hosted setting is applied. Name the order under **Merge Danger**.
 - **Behaviour Users notice:** new limits, removed features, changed wording they rely on, and whether the Owner is affected too.
 
 Each entry says what changes, who is affected, and whether it can be undone.
