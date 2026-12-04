@@ -123,7 +123,13 @@ app = runpod.App(APP_NAME)
 
 @app.queue(
     name=ENDPOINT_NAME,
-    gpu=[runpod.GpuGroup.AMPERE_48, runpod.GpuGroup.ADA_48_PRO],
+    gpu=[
+        runpod.GpuGroup.AMPERE_48,
+        runpod.GpuGroup.ADA_48_PRO,
+        runpod.GpuGroup.AMPERE_80,
+        runpod.GpuGroup.BLACKWELL_96,
+        runpod.GpuGroup.ADA_80_PRO,
+    ],
     workers=(0, 2),
     idle_timeout=60,
     execution_timeout_ms=300_000,
