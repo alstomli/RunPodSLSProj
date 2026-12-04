@@ -72,7 +72,10 @@ purpose, by editing `pins.env`: tags are listed on Docker Hub as
 Actions tab, `Deploy endpoint`, Run workflow. Its inputs:
 
 - `sha`: a full 40-character commit SHA to deploy, for a rollback or a chosen commit; leave it
-  empty for the current head of `main`. Every commit on `main` has passed `check-worker`.
+  empty for the current head of `main`. The run refuses a commit that isn't on `main`; every
+  commit on `main` has passed `check-worker`. A commit from before this workflow has no
+  `pins.env`, and the run refuses it: deploy such a commit by hand, as
+  [Deploying by hand](#deploying-by-hand-fallback) says.
 - `dry_run` (default off): do every check and build the upload with
   `rp flash deploy --build-only`, which calls no Runpod API, so nothing on Runpod changes. Turn it
   on to see that a deploy would succeed before making it.
@@ -90,8 +93,12 @@ One-time setup:
   the upload URL. If a dry run or deploy fails on permissions, widen the key's scopes in the
   Runpod console.
 
-The run uses the `production` environment, runs one at a time (a second waits), installs the
-`runpod` version from `pins.env`, and runs `web/scripts/deploy-endpoint.mjs`. That script reads
+The run uses the `production` environment and runs one at a time (a second waits). It takes only
+the `worker/` folder from the chosen commit; the deploy script and its checks come from the ref
+the workflow was started from, so a chosen commit can't change them. It installs the `runpod`
+version from the chosen commit's `pins.env`, and runs `web/scripts/deploy-endpoint.mjs` with
+`WORKER_FOLDER` pointing at that commit's `worker/` (without it, the script deploys this folder).
+That script reads
 `APP_NAME`, the App's flash environment (`default` unless `App(...)` names one) and
 `ENDPOINT_NAME` from `handler.py`, then, unless `allow_new_endpoint` is on, refuses before
 deploying when:
@@ -103,7 +110,8 @@ deploying when:
   second one.
 
 It reads the Endpoint with Runpod's REST API (`GET /v2/serverless/<id>`) and the environment with
-the GraphQL query `flashAppByName`, the same reads `rp flash deploy` makes. It then runs
+the GraphQL query `flashAppByName`, the same reads `rp flash deploy` makes. The environment comes
+from GraphQL because Runpod's REST API can't show flash environments. It then runs
 `rp flash deploy --python-version <PYTHON_VERSION>` (with `--build-only` on a dry run) from this
 folder with `RUNPOD_RUNTIME_TAG` set. After a real deploy it lists the Endpoints again
 (`GET /v2/serverless`) and fails unless the one named `ENDPOINT_NAME` still has the id
@@ -111,7 +119,8 @@ folder with `RUNPOD_RUNTIME_TAG` set. After a real deploy it lists the Endpoints
 commit, the Endpoint and its id, the runtime tag, the `runpod` version, whether the deploy was
 real, and anything `allow_new_endpoint` let through. A failure ends with one line saying what
 went wrong. The key reaches `rp` only through its environment, and any copy of it in `rp`'s
-output is replaced with `***`.
+output is replaced with `***`. Tests send the script's own Runpod reads to a fake with
+`DEPLOY_ENDPOINT_RUNPOD_URL`, which the script keeps out of `rp`'s environment.
 
 ### Deploying by hand (fallback)
 
