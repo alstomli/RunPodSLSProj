@@ -5,7 +5,7 @@ A free, non-commercial site that anyone can sign up to, paid for by its Owner, t
 ## Language
 
 **Worker**:
-One running copy of our image, which processes jobs on a rented GPU.
+One running copy of our code on a rented GPU, which processes jobs.
 _Avoid_: Server, pod
 
 **Endpoint**:

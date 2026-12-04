@@ -1,15 +1,18 @@
 # Worker
 
-The Worker: the container that Runpod starts to process Jobs for the Endpoint, generating Images
-with FLUX.1-dev (terms in `../GLOSSARY.md`). This folder holds everything that goes into or tests
-the Worker image.
+The Worker: our code that Runpod runs to process Jobs for the Endpoint, generating Images with
+FLUX.1-dev (terms in `../GLOSSARY.md`). It is declared with the `runpod` package's `App` and
+`@app.queue` and deployed with `rp flash deploy` on Runpod's runtime container image; ADR 0009
+says why.
 
 ## Layout
 
-- `handler.py` the Worker's code: checks a Job's settings and generates the Image
-- `requirements.txt` the Python libraries installed into the image, on top of the base image's PyTorch
-- `Dockerfile` the image definition
-- `.dockerignore` an allow-list, so the image build sees only `handler.py` and `requirements.txt`
+- `handler.py` the Worker's code: the App, the queue function `generate_image` (Endpoint
+  `ENDPOINT_NAME`, `flux_dev_worker_v2`) with the Endpoint's settings, the init hook that loads
+  FLUX once per Worker, and the checks on a Job's settings
+- `requirements.txt` the Python libraries uploaded with the code; PyTorch comes from Runpod's
+  container image and is left out of the upload
+- `.runpodignore` an allow-list, so a deploy uploads only `handler.py` and `requirements.txt`
 - `test_handler.py` the handler's tests
 
 The limits in `handler.py` (`MIN_SIZE`, `MAX_STEPS` and so on) are also the web form's:
@@ -18,25 +21,53 @@ request that changes `handler.py` runs the web app's `check` job for that reason
 
 ## Tests
 
-Run them from this folder (`worker/`):
+Run them from this folder (`worker/`) with [uv](https://docs.astral.sh/uv/); no GPU is needed:
 
 ```sh
-python -m unittest test_handler
+uv run --no-project --python 3.13 --with torch --with pillow --with runpod==2.4.1 python -m unittest test_handler
 ```
 
-With pytest installed, the same from this folder is `python -m pytest test_handler.py`.
+Any Python from 3.10 to 3.14 works. On Windows and macOS this installs CPU PyTorch; on Linux add
+`--index https://download.pytorch.org/whl/cpu` to avoid the much larger CUDA build.
 
-The handler's tests need PyTorch, Pillow and `runpod`, so on a machine without them they stop with
-an import error, which is expected; run them in the Worker image.
+They call the queue function with `.local()`, which runs its body here with a fake pipeline.
+That skips Runpod's runtime, so how a Job's input becomes arguments and how an `{"error": ...}`
+result fails the Job are checked only against a deployed Endpoint. For the same reason the
+tests cannot send an input that isn't an object: Runpod's runtime decides what reaches the
+function.
 
-## Building the image
+## Deploying
 
-Build with this folder as the context:
+The Owner deploys by hand; nothing in CI does. Once per account:
+
+1. Install the `rp` command: `uv tool install runpod==2.4.1` (or `pip install runpod==2.4.1`),
+   then sign in with `rp login`.
+2. In the Runpod console, create a secret named `hf_token` holding a Hugging Face token whose
+   account has accepted the FLUX.1-dev licence. Runpod uses it to stage the weights before a
+   Worker starts; our code never downloads.
+
+Each deploy, from this folder, with that `rp`. Pin the Worker's Python to 3.12
+(otherwise it follows the Python you deploy from; the libraries are fetched for the Worker either
+way) and pin the runtime container image, so a Worker started later runs what was tested:
 
 ```sh
-docker build -t <docker hub user>/<image name>:<tag> worker
+RUNPOD_RUNTIME_TAG=runpod-sdk-runtime-v0.2.2 rp flash deploy --python-version 3.12
 ```
 
-from the repo root, or `docker build -t <docker hub user>/<image name>:<tag> .` from here. The base image is several
-gigabytes. The Endpoint runs an image the Owner pushes by hand; nothing in this repository builds
-or deploys it.
+In PowerShell, set the tag first: `$env:RUNPOD_RUNTIME_TAG = "runpod-sdk-runtime-v0.2.2"`, then
+`rp flash deploy --python-version 3.12`. Pick a newer tag only on purpose: they are listed on
+Docker Hub as `runpod/queue-gpu:py3.12-<tag>`.
+
+After a deploy, read the Endpoint back in the console and check the settings the decorator cannot
+set. The init timeout must be at least about 600 s, to leave time to load FLUX (the console
+Endpoint used 900 s); send no Jobs until it is. GPU types inside a pool cannot be excluded.
+
+Things that surprise:
+
+- The Endpoint's settings live in `@app.queue(...)`. An edit in the console may be overwritten by
+  the next deploy, so change the decorator instead.
+- A deploy matches Endpoints by name. Changing `ENDPOINT_NAME`, or removing the queue function,
+  makes the next deploy delete that Endpoint and create one with a new id, and the web app's
+  `RUNPOD_ENDPOINT_ID` must then be changed to follow it.
+- Workers receive the code through Runpod's network storage, so the Endpoint runs only in the
+  data centers that have it.
