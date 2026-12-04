@@ -138,6 +138,8 @@ def generate_image(**job_input):
     try:
         settings = validate(job_input)
     except ValueError as error:
+        # Runpod logs a returned error only at debug level, so say it here.
+        print(f"Job refused: {error}", flush=True)
         return {"error": str(error)}
     return {"image_base64": generate(settings), **settings}
 

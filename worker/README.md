@@ -76,3 +76,18 @@ Things that surprise:
   `RUNPOD_ENDPOINT_ID` must then be changed to follow it.
 - Workers receive the code through Runpod's network storage, so the Endpoint runs only in the
   data centers that have it.
+
+## Why a Job failed
+
+The Job's status (the console's Requests tab, or `/status/<job id>`) has the reason in `error`.
+The Endpoint's Logs tab has it too:
+
+- A refused Job (bad input) logs `Job refused: <reason>`, written by `handler.py`. The Job id
+  isn't passed to the queue function, so the line doesn't carry it; a Worker runs one Job at a
+  time, so Runpod's `Started.` line just before it does.
+- An exception while generating is logged by Runpod as `Captured Handler Exception`, with the
+  Job id, the message and the traceback; the Job's `error` holds the same as JSON.
+- FLUX failing to load at Worker start prints a traceback, and the Worker stops before taking a
+  Job; Runpod starts another.
+
+`handler.py` never logs a prompt.
