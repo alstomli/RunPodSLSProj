@@ -123,7 +123,6 @@ app = runpod.App(APP_NAME)
 
 @app.queue(
     name=ENDPOINT_NAME,
-    # FLUX.1-dev in bf16 needs about 33 GB on the GPU, so only pools of 48 GB and up; cheapest first.
     gpu=[
         runpod.GpuGroup.AMPERE_48,
         runpod.GpuGroup.ADA_48_PRO,
