@@ -62,8 +62,11 @@ function readWorkerCode() {
 function settingsFrom(env) {
   const missing = ["RUNPOD_API_KEY", "RUNPOD_ENDPOINT_ID", "COMMIT_SHA"].filter((name) => !env[name]);
   if (missing.length) throw new DeployError(`missing ${missing.join(", ")}`);
-  if (env.DRY_RUN !== "true") throw new DeployError("real deploys aren't supported yet; set DRY_RUN to true");
+  if (env.DRY_RUN !== "true" && env.DRY_RUN !== "false") {
+    throw new DeployError(`DRY_RUN must be true or false, not ${JSON.stringify(env.DRY_RUN ?? "")}`);
+  }
   return {
+    dryRun: env.DRY_RUN === "true",
     apiKey: env.RUNPOD_API_KEY,
     endpointId: env.RUNPOD_ENDPOINT_ID,
     commit: env.COMMIT_SHA,
@@ -99,6 +102,23 @@ async function readEndpoint(settings) {
     );
   }
   return endpoint;
+}
+
+async function readEndpointsNamed(settings, name) {
+  const named = [];
+  let cursor;
+  do {
+    const url = new URL(`${settings.apiBase}/v2/serverless`);
+    if (cursor) url.searchParams.set("cursor", cursor);
+    const label = "GET /v2/serverless";
+    const response = await askRunpod(settings, label, url);
+    if (!response.ok) throw new DeployError(`Runpod answered ${response.status} to ${label}`);
+    const page = await response.json().catch(() => null);
+    if (!Array.isArray(page?.endpoints)) throw new DeployError(`Runpod's answer to ${label} has no endpoints`);
+    named.push(...page.endpoints.filter((endpoint) => endpoint?.name === name));
+    cursor = page.pagination?.hasNextPage ? page.pagination.nextCursor : undefined;
+  } while (cursor);
+  return named;
 }
 
 async function readEnvironmentEndpoints(settings) {
@@ -175,7 +195,7 @@ function runRp(settings, args) {
 
 function summary(settings) {
   return [
-    "## Deploy endpoint: dry run",
+    `## Deploy endpoint: ${settings.dryRun ? "dry run" : "real deploy"}`,
     "",
     "| | |",
     "|---|---|",
@@ -185,9 +205,22 @@ function summary(settings) {
     `| \`runpod\` version | \`${settings.pins.RUNPOD_VERSION}\` |`,
     `| Worker's Python | \`${settings.pins.PYTHON_VERSION}\` |`,
     "",
-    "Dry run: the upload was built and nothing on Runpod was changed.",
+    settings.dryRun
+      ? "Dry run: the upload was built and nothing on Runpod was changed."
+      : "Real deploy: the Endpoint was deployed and kept its id.",
     "",
   ].join("\n");
+}
+
+async function checkIdAfterDeploy(settings) {
+  const named = await readEndpointsNamed(settings, settings.endpointName);
+  const ids = named.map((endpoint) => endpoint.id);
+  if (ids.length !== 1 || ids[0] !== settings.endpointId) {
+    const found = ids.length ? `has the id ${ids.join(", ")}` : "is missing";
+    throw new DeployError(
+      `after the deploy, the Endpoint named ${JSON.stringify(settings.endpointName)} ${found}, not ${settings.endpointId} (RUNPOD_ENDPOINT_ID); the web app sends Jobs to an Endpoint that the deploy replaced`,
+    );
+  }
 }
 
 async function deployEndpoint(settings) {
@@ -198,9 +231,13 @@ async function deployEndpoint(settings) {
     );
   }
   checkEnvironment(settings, await readEnvironmentEndpoints(settings));
-  const args = ["flash", "deploy", "--build-only", "--python-version", settings.pins.PYTHON_VERSION];
+  const args = ["flash", "deploy", ...(settings.dryRun ? ["--build-only"] : []), "--python-version", settings.pins.PYTHON_VERSION];
   const status = await runRp(settings, args);
-  if (status !== 0) throw new DeployError(`rp ${args.slice(0, 3).join(" ")} exited with status ${status}; its output is above`);
+  if (status !== 0) {
+    const command = ["rp", "flash", "deploy", ...(settings.dryRun ? ["--build-only"] : [])].join(" ");
+    throw new DeployError(`${command} exited with status ${status}; its output is above`);
+  }
+  if (!settings.dryRun) await checkIdAfterDeploy(settings);
   return summary(settings);
 }
 

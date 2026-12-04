@@ -61,6 +61,7 @@ function deployEndpoint(overrides: Record<string, string | undefined> = {}): Pro
     RUNPOD_API_BASE_URL: fake.url,
     RP_COMMAND: JSON.stringify([process.execPath, fakeRp]),
     FAKE_RP_RECORD: record,
+    FAKE_RP_DEPLOYS_TO: fake.url,
     FAKE_RP_STDOUT: undefined,
     FAKE_RP_STDERR: undefined,
     FAKE_RP_EXIT: undefined,
@@ -197,7 +198,11 @@ describe("Deploy endpoint (dry run)", () => {
     expect(run.stderr).toBe(`Deploy endpoint failed: missing ${missing}\n`);
   });
 
-  it.each([["false"], [""], [undefined]])("refuses a real deploy (DRY_RUN %j), which isn't supported yet, before any request", async (dryRun) => {
+  it.each([
+    ["", '""'],
+    [undefined, '""'],
+    ["yes", '"yes"'],
+  ])("refuses DRY_RUN %j, which is neither true nor false, before any request", async (dryRun, shown) => {
     fake.script({ endpoints: [LIVE], app: APP_HOLDING_ONLY_THE_LIVE_ENDPOINT });
 
     const run = await deployEndpoint({ DRY_RUN: dryRun });
@@ -205,7 +210,18 @@ describe("Deploy endpoint (dry run)", () => {
     expect(run.status).toBe(1);
     expect(fake.requests).toEqual([]);
     expect(run.rpRuns).toEqual([]);
-    expect(run.stderr).toBe("Deploy endpoint failed: real deploys aren't supported yet; set DRY_RUN to true\n");
+    expect(run.stderr).toBe(`Deploy endpoint failed: DRY_RUN must be true or false, not ${shown}\n`);
+  });
+
+  it("never makes a real deploy", async () => {
+    fake.script({ endpoints: [LIVE], app: APP_HOLDING_ONLY_THE_LIVE_ENDPOINT, endpointsAfterDeploy: [] });
+
+    const run = await deployEndpoint({ DRY_RUN: "true", ALLOW_NEW_ENDPOINT: "true" });
+
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.rpRuns.map((rpRun) => rpRun.args)).toEqual([["flash", "deploy", "--build-only", "--python-version", pins().PYTHON_VERSION]]);
+    expect(fake.deploys).toBe(0);
+    expect(fake.changingRequests).toEqual([]);
   });
 
   it("passes the key to rp only through its environment, and never writes it to the output or the summary", async () => {
@@ -261,5 +277,32 @@ describe("Deploy endpoint (dry run)", () => {
     const graphql = fake.requests.filter((request) => request.path === "/graphql");
     expect(graphql).toHaveLength(1);
     expect(graphql[0].body).toMatchObject({ variables: { flashAppName: APP_NAME } });
+  });
+});
+
+describe("Deploy endpoint (real deploy)", () => {
+  it("deploys once with the pinned Python and runtime tag, confirms the Endpoint kept its id, and writes the summary", async () => {
+    fake.script({ endpoints: [LIVE], app: APP_HOLDING_ONLY_THE_LIVE_ENDPOINT, endpointsAfterDeploy: [LIVE] });
+    const { PYTHON_VERSION, RUNPOD_RUNTIME_TAG, RUNPOD_VERSION } = pins();
+
+    const run = await deployEndpoint({ DRY_RUN: "false" });
+
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.rpRuns).toHaveLength(1);
+    expect(run.rpRuns[0].args).toEqual(["flash", "deploy", "--python-version", PYTHON_VERSION]);
+    expect(run.rpRuns[0].runtimeTag).toBe(RUNPOD_RUNTIME_TAG);
+    expect(fs.realpathSync(run.rpRuns[0].cwd)).toBe(fs.realpathSync(workerFolder));
+    expect(fake.deploys).toBe(1);
+    expect(fake.requests.map((request) => `${request.method} ${request.path}`)).toEqual([
+      `GET /v2/serverless/${ENDPOINT_ID}`,
+      "POST /graphql",
+      "GET /v2/serverless",
+    ]);
+    for (const fact of [COMMIT, ENDPOINT_NAME, ENDPOINT_ID, RUNPOD_RUNTIME_TAG, RUNPOD_VERSION]) {
+      expect(run.summary).toContain(fact);
+    }
+    expect(run.summary).toContain("Real deploy: the Endpoint was deployed and kept its id.");
+    expect(run.summary).not.toContain("Dry run");
+    expect(run.stdout).toBe(run.summary);
   });
 });

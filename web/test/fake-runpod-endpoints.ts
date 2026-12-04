@@ -2,6 +2,8 @@ import http from "node:http";
 
 export const TEST_DEPLOY_KEY = "test-endpoint-deploy-key";
 
+const LIST_PAGE_SIZE = 2;
+
 export type RecordedRequest = {
   method: string;
   path: string;
@@ -17,6 +19,8 @@ type Script = {
   endpoints: Endpoint[];
   app?: { name: string; environments: FlashEnvironment[] };
   apiAnswer?: number;
+  // The account's Endpoints once a real `rp flash deploy` has run; unchanged when not given.
+  endpointsAfterDeploy?: Endpoint[];
 };
 
 function jsonOrText(text: string): unknown {
@@ -39,6 +43,8 @@ export class FakeRunpodEndpoints {
   private endpoints: Endpoint[] = [];
   private app: Script["app"];
   private apiAnswer: number | undefined;
+  private endpointsAfterDeploy: Endpoint[] | undefined;
+  deploys = 0;
 
   private constructor(
     private readonly server: http.Server,
@@ -66,10 +72,12 @@ export class FakeRunpodEndpoints {
     });
   }
 
-  script({ endpoints, app, apiAnswer }: Script) {
+  script({ endpoints, app, apiAnswer, endpointsAfterDeploy }: Script) {
     this.endpoints = endpoints.map((endpoint) => ({ ...endpoint }));
     this.app = app;
     this.apiAnswer = apiAnswer;
+    this.endpointsAfterDeploy = endpointsAfterDeploy?.map((endpoint) => ({ ...endpoint }));
+    this.deploys = 0;
     this.requests.length = 0;
   }
 
@@ -116,12 +124,18 @@ export class FakeRunpodEndpoints {
     const path = new URL(req.url ?? "/", this.url).pathname;
     const method = req.method ?? "GET";
     const body = jsonOrText(Buffer.concat(chunks).toString("utf8"));
-    this.requests.push({ method, path, authorization: req.headers.authorization, body });
-
     const reply = (status: number, payload: unknown) => {
       res.writeHead(status, { "Content-Type": "application/json" });
       res.end(JSON.stringify(payload));
     };
+
+    // The fake rp's report of a real deploy: not a request to Runpod, so it isn't recorded.
+    if (path === "/fake/flash-deploy" && method === "POST") {
+      this.deploys += 1;
+      if (this.endpointsAfterDeploy) this.endpoints = this.endpointsAfterDeploy.map((endpoint) => ({ ...endpoint }));
+      return reply(200, {});
+    }
+    this.requests.push({ method, path, authorization: req.headers.authorization, body });
 
     if (this.apiAnswer !== undefined) return reply(this.apiAnswer, { error: `fake answer ${this.apiAnswer}` });
     if (req.headers.authorization !== `Bearer ${TEST_DEPLOY_KEY}`) return reply(401, { error: "unauthorized" });
@@ -141,7 +155,13 @@ export class FakeRunpodEndpoints {
       return reply(200, this.endpointAsRunpodReportsIt(endpoint));
     }
     if (path === "/v2/serverless" && method === "GET") {
-      return reply(200, { endpoints: this.endpoints.map((endpoint) => this.endpointAsRunpodReportsIt(endpoint)) });
+      // Pages as Runpod's REST API does (runpod's rp_cli/api.py list_all), two Endpoints a page.
+      const start = Number(new URL(req.url ?? "/", this.url).searchParams.get("cursor") ?? "0");
+      const end = start + LIST_PAGE_SIZE;
+      return reply(200, {
+        endpoints: this.endpoints.slice(start, end).map((endpoint) => this.endpointAsRunpodReportsIt(endpoint)),
+        pagination: { hasNextPage: end < this.endpoints.length, nextCursor: end < this.endpoints.length ? String(end) : null },
+      });
     }
     reply(405, { error: "the fake answers only reads" });
   }
