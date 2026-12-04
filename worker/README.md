@@ -15,6 +15,9 @@ says why.
   the `runpod` package of the `rp` command that runs it, so the Worker gets the version that
   step 1 of Deploying installs
 - `.runpodignore` an allow-list, so a deploy uploads only `handler.py` and `requirements.txt`
+- `pins.env` the pinned versions as `KEY=value` lines: `RUNPOD_VERSION`, `RUNPOD_RUNTIME_TAG` and
+  `PYTHON_VERSION` (the Worker's). CI and the commands below read them from here, so change a pin
+  only in this file. The allow-list keeps it out of a deploy's upload
 - `test_handler.py` the handler's tests
 
 The limits in `handler.py` (`MIN_SIZE`, `MAX_STEPS` and so on) are also the web form's:
@@ -23,14 +26,22 @@ request that changes `handler.py` runs the web app's `check` job for that reason
 
 ## Tests
 
-Run them from this folder (`worker/`) with [uv](https://docs.astral.sh/uv/); no GPU is needed:
+Run them from this folder (`worker/`) with [uv](https://docs.astral.sh/uv/); no GPU is needed.
+They use the versions in `pins.env`, so what is tested is what is deployed:
 
 ```sh
-uv run --no-project --python 3.13 --with torch --with pillow --with runpod==2.4.1 python -m unittest test_handler
+set -a; . ./pins.env; set +a
+uv run --no-project --python "$PYTHON_VERSION" --with torch --with pillow --with "runpod==$RUNPOD_VERSION" python -m unittest test_handler
 ```
 
-Any Python from 3.10 to 3.14 works. On Windows and macOS this installs CPU PyTorch; on Linux add
+In PowerShell, read the pins as under Deploying and use `$PYTHON_VERSION` and `$RUNPOD_VERSION`.
+On Windows and macOS this installs CPU PyTorch; on Linux add
 `--index https://download.pytorch.org/whl/cpu` to avoid the much larger CUDA build.
+
+The `Worker` workflow's `check-worker` job runs this command on every pull request that changes
+this folder or the workflow, and is skipped (which counts as passed) on any other. Make
+`check-worker` a required check in the `main` ruleset, for ADR 0005's reason: every commit on
+`main` has then passed the Worker's tests.
 
 They call the queue function with `.local()`, which runs its body here with a fake pipeline.
 That skips Runpod's runtime, so how a Job's input becomes arguments and how an `{"error": ...}`
@@ -42,24 +53,27 @@ function.
 
 The Owner deploys by hand; nothing in CI does. Once per account:
 
-1. Install the `rp` command: `uv tool install runpod==2.4.1` (or `pip install runpod==2.4.1`),
-   then sign in with `rp login`. In PowerShell `rp` is a built-in alias for
+1. Install the `rp` command: `uv tool install runpod==<RUNPOD_VERSION>` (or `pip install runpod==<RUNPOD_VERSION>`),
+   with the version from `pins.env`, then sign in with `rp login`. In PowerShell `rp` is a built-in alias for
    `Remove-ItemProperty`, so type `runpod` instead: the same command under its other name.
 2. In the Runpod console, create a secret named `hf_token` holding a Hugging Face token whose
    account has accepted the FLUX.1-dev licence. Runpod uses it to stage the weights before a
    Worker starts; our code never downloads.
 
-Each deploy, from this folder, with that `rp`. Pin the Worker's Python to 3.12
-(otherwise it follows the Python you deploy from; the libraries are fetched for the Worker either
-way) and pin the runtime container image, so a Worker started later runs what was tested:
+Each deploy, from this folder, with that `rp`. Pin the Worker's Python and the runtime container
+image to the values in `pins.env` (otherwise the Python follows the one you deploy from; the
+libraries are fetched for the Worker either way), so a Worker started later runs what was tested:
 
 ```sh
-RUNPOD_RUNTIME_TAG=runpod-sdk-runtime-v0.2.2 rp flash deploy --python-version 3.12
+set -a; . ./pins.env; set +a
+rp flash deploy --python-version "$PYTHON_VERSION"
 ```
 
-In PowerShell, set the tag first: `$env:RUNPOD_RUNTIME_TAG = "runpod-sdk-runtime-v0.2.2"`, then
-`runpod flash deploy --python-version 3.12`. Pick a newer tag only on purpose: they are listed on
-Docker Hub as `runpod/queue-gpu:py3.12-<tag>`.
+`rp` reads `RUNPOD_RUNTIME_TAG` from the environment, which the first line sets. In PowerShell,
+read the pins first (`Get-Content pins.env | ForEach-Object { $k,$v = $_ -split '=',2; Set-Variable $k $v }`),
+then `$env:RUNPOD_RUNTIME_TAG = $RUNPOD_RUNTIME_TAG` and
+`runpod flash deploy --python-version $PYTHON_VERSION`. Pick a newer tag only on purpose, by editing
+`pins.env`: tags are listed on Docker Hub as `runpod/queue-gpu:py<PYTHON_VERSION>-<tag>`.
 
 The decorator has no init timeout setting, so `handler.py` sets the environment variable
 `RUNPOD_INIT_TIMEOUT` to 900 s instead, as the console Endpoint had: time to load FLUX before
