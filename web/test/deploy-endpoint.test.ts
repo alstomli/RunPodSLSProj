@@ -344,16 +344,16 @@ describe("Deploy endpoint (real deploy)", () => {
 });
 
 const OLD = { id: "q6j9yrgkspdmbz", name: "flux_dev_worker" };
-const GUARDED_CASES = [
+const GUARDED_CASES: [string, Parameters<FakeRunpodEndpoints["script"]>[0]][] = [
   ["Runpod has no Endpoint with the given id", { endpoints: [], app: { name: APP_NAME, environments: [{ name: "default", endpoints: [] }] } }],
   ["the Endpoint with the given id has another name", { endpoints: [{ ...LIVE, name: OLD.name }], app: { name: APP_NAME, environments: [{ name: "default", endpoints: [{ ...LIVE, name: OLD.name }] }] } }],
   ["the environment holds an Endpoint the code doesn't name", { endpoints: [LIVE, OLD], app: { name: APP_NAME, environments: [{ name: "default", endpoints: [LIVE, OLD] }] } }],
   ["the Endpoint isn't in the App's environment", { endpoints: [LIVE], app: undefined }],
-] as const;
+];
 
 describe("Deploy endpoint's guard on a real deploy", () => {
   it.each(GUARDED_CASES)("refuses, before rp runs, when %s and allow_new_endpoint is off", async (_why, state) => {
-    fake.script({ endpoints: [...state.endpoints], app: state.app && { name: state.app.name, environments: [...state.app.environments] } });
+    fake.script(state);
 
     const run = await deployEndpoint({ DRY_RUN: "false" });
 
@@ -365,11 +365,7 @@ describe("Deploy endpoint's guard on a real deploy", () => {
   });
 
   it.each(GUARDED_CASES)("deploys when %s and allow_new_endpoint is on, listing what it allowed", async (_why, state) => {
-    fake.script({
-      endpoints: [...state.endpoints],
-      app: state.app && { name: state.app.name, environments: [...state.app.environments] },
-      endpointsAfterDeploy: [LIVE],
-    });
+    fake.script({ ...state, endpointsAfterDeploy: [LIVE] });
 
     const run = await deployEndpoint({ DRY_RUN: "false", ALLOW_NEW_ENDPOINT: "true" });
 
