@@ -87,7 +87,7 @@ function settingsFrom(env) {
   };
 }
 
-async function askRunpod(settings, label, url, init = {}) {
+async function request(settings, label, url, init = {}) {
   let response;
   try {
     response = await fetch(url, {
@@ -101,12 +101,17 @@ async function askRunpod(settings, label, url, init = {}) {
   return response;
 }
 
-async function readEndpoint(settings) {
+async function readJson(settings, label, url, { init = {}, nullWhenNotFound = false } = {}) {
+  const response = await request(settings, label, url, init);
+  if (nullWhenNotFound && response.status === 404) return null;
+  if (!response.ok) throw new DeployError(`Runpod answered ${response.status} to ${label}`);
+  return response.json().catch(() => null);
+}
+
+function readEndpoint(settings) {
   const label = `GET /v2/serverless/${settings.endpointId}`;
-  const response = await askRunpod(settings, label, `${settings.apiBase}/v2/serverless/${encodeURIComponent(settings.endpointId)}`);
-  const endpoint = response.status === 404 ? null : response.ok ? await response.json().catch(() => null) : undefined;
-  if (endpoint === undefined) throw new DeployError(`Runpod answered ${response.status} to ${label}`);
-  return endpoint;
+  const url = `${settings.apiBase}/v2/serverless/${encodeURIComponent(settings.endpointId)}`;
+  return readJson(settings, label, url, { nullWhenNotFound: true });
 }
 
 async function readEndpointsNamed(settings, name) {
@@ -116,9 +121,7 @@ async function readEndpointsNamed(settings, name) {
     const url = new URL(`${settings.apiBase}/v2/serverless`);
     if (cursor) url.searchParams.set("cursor", cursor);
     const label = "GET /v2/serverless";
-    const response = await askRunpod(settings, label, url);
-    if (!response.ok) throw new DeployError(`Runpod answered ${response.status} to ${label}`);
-    const page = await response.json().catch(() => null);
+    const page = await readJson(settings, label, url);
     if (!Array.isArray(page?.endpoints)) throw new DeployError(`Runpod's answer to ${label} has no endpoints`);
     named.push(...page.endpoints.filter((endpoint) => endpoint?.name === name));
     cursor = page.pagination?.hasNextPage ? page.pagination.nextCursor : undefined;
@@ -128,13 +131,13 @@ async function readEndpointsNamed(settings, name) {
 
 async function readEnvironmentEndpoints(settings) {
   const label = `the flashAppByName query for ${settings.appName}`;
-  const response = await askRunpod(settings, label, `${settings.apiBase}/graphql`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query: QUERY_FLASH_APP_BY_NAME, variables: { flashAppName: settings.appName } }),
+  const answer = await readJson(settings, label, `${settings.apiBase}/graphql`, {
+    init: {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query: QUERY_FLASH_APP_BY_NAME, variables: { flashAppName: settings.appName } }),
+    },
   });
-  if (!response.ok) throw new DeployError(`Runpod answered ${response.status} to ${label}`);
-  const answer = await response.json().catch(() => null);
   const problem = answer?.errors?.[0]?.message;
   if (typeof problem === "string") {
     if (problem.toLowerCase().includes("not found")) return [];
@@ -145,16 +148,14 @@ async function readEnvironmentEndpoints(settings) {
   return environments.find((environment) => environment?.name === settings.environmentName)?.endpoints ?? [];
 }
 
-// The guard: calls refuse(reason) for each way the deploy would delete or replace the Endpoint the
-// web app uses. refuse throws unless allow_new_endpoint is on.
-async function guard(settings, refuse) {
+async function refuseEachWayTheDeployReplacesTheEndpoint(settings, refuseUnlessNewEndpointAllowed) {
   const endpoint = await readEndpoint(settings);
   if (endpoint === null) {
-    refuse(
+    refuseUnlessNewEndpointAllowed(
       `Runpod has no Endpoint with the id ${settings.endpointId} (RUNPOD_ENDPOINT_ID); a deploy would create a new one that the web app doesn't use`,
     );
   } else if (endpoint.name !== settings.endpointName) {
-    refuse(
+    refuseUnlessNewEndpointAllowed(
       `the Endpoint ${settings.endpointId} is named ${JSON.stringify(endpoint.name)}, but the code names ${JSON.stringify(settings.endpointName)}; a deploy would replace it with a new Endpoint`,
     );
   }
@@ -163,10 +164,10 @@ async function guard(settings, refuse) {
   const unnamed = endpoints.filter((candidate) => candidate.name !== settings.endpointName);
   if (unnamed.length) {
     const list = unnamed.map((candidate) => `${JSON.stringify(candidate.name)} (${candidate.id})`).join(", ");
-    refuse(`${where} holds Endpoints the code doesn't name: ${list}; a deploy would delete them`);
+    refuseUnlessNewEndpointAllowed(`${where} holds Endpoints the code doesn't name: ${list}; a deploy would delete them`);
   }
   if (!endpoints.some((candidate) => candidate.id === settings.endpointId)) {
-    refuse(
+    refuseUnlessNewEndpointAllowed(
       `the Endpoint ${settings.endpointId} isn't in ${where}; a deploy would create a second Endpoint named ${JSON.stringify(settings.endpointName)} that the web app doesn't use`,
     );
   }
@@ -241,9 +242,7 @@ function summary(settings, { deployedId, allowed }) {
   return lines.join("\n");
 }
 
-// After a real deploy: the id of the one Endpoint named ENDPOINT_NAME. Without allow_new_endpoint
-// it must be RUNPOD_ENDPOINT_ID; with it, that single Endpoint is the one the deploy made.
-async function idAfterDeploy(settings) {
+async function idOfTheOneEndpointNamedInTheCodeAfterDeploy(settings) {
   const ids = (await readEndpointsNamed(settings, settings.endpointName)).map((endpoint) => endpoint.id);
   if (ids.length === 1 && (ids[0] === settings.endpointId || settings.allowNewEndpoint)) return ids[0];
   const found = ids.length ? `has the id ${ids.join(", ")}` : "is missing";
@@ -254,18 +253,17 @@ async function idAfterDeploy(settings) {
 
 async function deployEndpoint(settings) {
   const allowed = [];
-  await guard(settings, (reason) => {
+  await refuseEachWayTheDeployReplacesTheEndpoint(settings, (reason) => {
     if (!settings.allowNewEndpoint) throw new DeployError(reason);
     log(`Allowed by ALLOW_NEW_ENDPOINT: ${reason}`);
     allowed.push(reason);
   });
-  const args = ["flash", "deploy", ...(settings.dryRun ? ["--build-only"] : []), "--python-version", settings.pins.PYTHON_VERSION];
-  const status = await runRp(settings, args);
+  const flashDeploy = ["flash", "deploy", ...(settings.dryRun ? ["--build-only"] : [])];
+  const status = await runRp(settings, [...flashDeploy, "--python-version", settings.pins.PYTHON_VERSION]);
   if (status !== 0) {
-    const command = ["rp", "flash", "deploy", ...(settings.dryRun ? ["--build-only"] : [])].join(" ");
-    throw new DeployError(`${command} exited with status ${status}; its output is above`);
+    throw new DeployError(`rp ${flashDeploy.join(" ")} exited with status ${status}; its output is above`);
   }
-  const deployedId = settings.dryRun ? settings.endpointId : await idAfterDeploy(settings);
+  const deployedId = settings.dryRun ? settings.endpointId : await idOfTheOneEndpointNamedInTheCodeAfterDeploy(settings);
   return summary(settings, { deployedId, allowed });
 }
 
