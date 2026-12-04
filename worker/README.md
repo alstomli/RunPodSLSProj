@@ -2,8 +2,8 @@
 
 The Worker: our code that Runpod runs to process Jobs for the Endpoint, generating Images with
 FLUX.1-dev (terms in `../GLOSSARY.md`). It is declared with the `runpod` package's `App` and
-`@app.queue` and deployed with `rp flash deploy` on Runpod's runtime container image; ADR 0009
-says why.
+`@app.queue`, and its Endpoint is deployed with `rp flash deploy` on Runpod's runtime container
+image; ADR 0009 says why.
 
 ## Layout
 
@@ -12,8 +12,8 @@ says why.
   FLUX once per Worker, and the checks on a Job's settings
 - `requirements.txt` the Python libraries uploaded with the code; PyTorch comes from Runpod's
   container image and is left out of the upload. `runpod` must not be listed: a deploy copies in
-  the `runpod` package of the `rp` command that runs it, so the Worker gets the version that
-  step 1 of Deploying installs
+  the `runpod` package of the `rp` command that runs it, so the Worker gets the version in
+  `pins.env`, which both ways of deploying install
 - `.runpodignore` an allow-list, so a deploy uploads only `handler.py` and `requirements.txt`
 - `pins.env` the pinned versions as `KEY=value` lines: `RUNPOD_VERSION`, `RUNPOD_RUNTIME_TAG` and
   `PYTHON_VERSION` (the Worker's). CI and the commands below read them from here, so change a pin
@@ -34,7 +34,7 @@ set -a; . ./pins.env; set +a
 uv run --no-project --python "$PYTHON_VERSION" --with torch --with pillow --with "runpod==$RUNPOD_VERSION" python -m unittest test_handler
 ```
 
-In PowerShell, read the pins as under Deploying and use `$PYTHON_VERSION` and `$RUNPOD_VERSION`.
+In PowerShell, read the pins as under Deploying by hand and use `$PYTHON_VERSION` and `$RUNPOD_VERSION`.
 On Windows and macOS this installs CPU PyTorch. On Linux it would install the much larger CUDA
 build; to avoid that, do as `.github/workflows/worker.yml` does: install CPU `torch` from
 `https://download.pytorch.org/whl/cpu` into a virtual environment first, then the rest from PyPI.
@@ -52,20 +52,82 @@ result fails the Job are checked only against a deployed Endpoint. For the same 
 tests cannot send an input that isn't an object: Runpod's runtime decides what reaches the
 function.
 
-## Deploying
+## Deploying the Endpoint
 
-The Owner deploys by hand; nothing in CI does. Once per account:
+The Owner deploys the Endpoint by starting the `Deploy endpoint` workflow. The manual
+`rp flash deploy` below is a fallback for when GitHub Actions is unavailable.
 
-1. Install the `rp` command: `uv tool install runpod==<RUNPOD_VERSION>` (or `pip install runpod==<RUNPOD_VERSION>`),
-   with the version from `pins.env`, then sign in with `rp login`. In PowerShell `rp` is a built-in alias for
-   `Remove-ItemProperty`, so type `runpod` instead: the same command under its other name.
-2. In the Runpod console, create a secret named `hf_token` holding a Hugging Face token whose
-   account has accepted the FLUX.1-dev licence. Runpod uses it to stage the weights before a
-   Worker starts; our code never downloads.
+Once per account, in the Runpod console, create a secret named `hf_token` holding a Hugging Face
+token whose account has accepted the FLUX.1-dev licence. Runpod uses it to stage the weights
+before a Worker starts; our code never downloads.
 
-Each deploy, from this folder, with that `rp`. Pin the Worker's Python and the runtime container
-image to the values in `pins.env` (otherwise the Python follows the one you deploy from; the
-libraries are fetched for the Worker either way), so a Worker started later runs what was tested:
+Every deploy pins the Worker's Python and the runtime container image to the values in
+`pins.env` (otherwise the Python would follow the one deploying; the libraries are fetched for
+the Worker either way), so a Worker started later runs what was tested. Pick a newer tag only on
+purpose, by editing `pins.env`: tags are listed on Docker Hub as
+`runpod/queue-gpu:py<PYTHON_VERSION>-<tag>`.
+
+### The Deploy endpoint workflow
+
+Actions tab, `Deploy endpoint`, Run workflow. Its inputs:
+
+- `sha`: a full 40-character commit SHA to deploy, for a rollback or a chosen commit; leave it
+  empty for the current head of `main`. Every commit on `main` has passed `check-worker`.
+- `dry_run` (default off): do every check and build the upload with
+  `rp flash deploy --build-only`, which calls no Runpod API, so nothing on Runpod changes. Turn it
+  on to see that a deploy would succeed before making it.
+- `allow_new_endpoint` (default off): deploy even when the checks below say the Endpoint's id
+  would change, for a deliberate rename. The run summary then names the new Endpoint id: change
+  the web pod's `RUNPOD_ENDPOINT_ID` and the repository variable `RUNPOD_ENDPOINT_ID` to it, or
+  the web app keeps sending Jobs to the deleted Endpoint.
+
+One-time setup:
+
+- The repository variable `RUNPOD_ENDPOINT_ID` holds the live Endpoint's id. The run fails at
+  once without it.
+- The `production` environment's `RUNPOD_DEPLOY_API_KEY` secret, which Deploy web uses too,
+  needs scopes that cover flash deploys: the GraphQL flash operations, templates, Endpoints and
+  the upload URL. If a dry run or deploy fails on permissions, widen the key's scopes in the
+  Runpod console.
+
+The run uses the `production` environment, runs one at a time (a second waits), installs the
+`runpod` version from `pins.env`, and runs `web/scripts/deploy-endpoint.mjs`. That script reads
+`APP_NAME`, the App's flash environment (`default` unless `App(...)` names one) and
+`ENDPOINT_NAME` from `handler.py`, then, unless `allow_new_endpoint` is on, refuses before
+deploying when:
+
+- Runpod has no Endpoint with the id `RUNPOD_ENDPOINT_ID`;
+- the Endpoint with that id isn't named exactly `ENDPOINT_NAME` (flash adds nothing to the name);
+- the App's flash environment holds an Endpoint the code doesn't name, which a deploy would delete;
+- the Endpoint with that id isn't in the App's flash environment, so a deploy would create a
+  second one.
+
+It reads the Endpoint with Runpod's REST API (`GET /v2/serverless/<id>`) and the environment with
+the GraphQL query `flashAppByName`, the same reads `rp flash deploy` makes. It then runs
+`rp flash deploy --python-version <PYTHON_VERSION>` (with `--build-only` on a dry run) from this
+folder with `RUNPOD_RUNTIME_TAG` set. After a real deploy it lists the Endpoints again
+(`GET /v2/serverless`) and fails unless the one named `ENDPOINT_NAME` still has the id
+`RUNPOD_ENDPOINT_ID`; it never reads the id from `rp`'s printed table. The summary names the
+commit, the Endpoint and its id, the runtime tag, the `runpod` version, whether the deploy was
+real, and anything `allow_new_endpoint` let through. A failure ends with one line saying what
+went wrong. The key reaches `rp` only through its environment, and any copy of it in `rp`'s
+output is replaced with `***`.
+
+### Deploying by hand (fallback)
+
+Install the `rp` command at the version in `pins.env`: `uv tool install runpod==<RUNPOD_VERSION>`
+(or `pip install runpod==<RUNPOD_VERSION>`), then sign in with `rp login`. In PowerShell `rp` is
+a built-in alias for `Remove-ItemProperty`, so type `runpod` instead: the same command under its
+other name.
+
+From this folder, first do by hand the checks the workflow makes, with `<id>` the repository
+variable `RUNPOD_ENDPOINT_ID`:
+
+1. `rp endpoint get <id>` shows an Endpoint named exactly `ENDPOINT_NAME`.
+2. `rp flash env get default` (or the environment `App(...)` names) lists only that Endpoint,
+   with that id. Any other Endpoint there would be deleted by the deploy.
+
+Then deploy with the pins:
 
 ```sh
 set -a; . ./pins.env; set +a
@@ -75,8 +137,13 @@ rp flash deploy --python-version "$PYTHON_VERSION"
 `rp` reads `RUNPOD_RUNTIME_TAG` from the environment, which the first line sets. In PowerShell,
 read the pins first (`Get-Content pins.env | ForEach-Object { $k,$v = $_ -split '=',2; Set-Variable $k $v }`),
 then `$env:RUNPOD_RUNTIME_TAG = $RUNPOD_RUNTIME_TAG` and
-`runpod flash deploy --python-version $PYTHON_VERSION`. Pick a newer tag only on purpose, by editing
-`pins.env`: tags are listed on Docker Hub as `runpod/queue-gpu:py<PYTHON_VERSION>-<tag>`.
+`runpod flash deploy --python-version $PYTHON_VERSION`.
+
+Afterwards, `rp endpoint list --name <ENDPOINT_NAME>` must show one Endpoint, with the id
+`<id>`. If the id changed, change the web pod's `RUNPOD_ENDPOINT_ID` and the repository variable
+`RUNPOD_ENDPOINT_ID` to the new one.
+
+### Notes on every deploy
 
 The decorator has no init timeout setting, so `handler.py` sets the environment variable
 `RUNPOD_INIT_TIMEOUT` to 900 s instead, as the console Endpoint had: time to load FLUX before
@@ -90,39 +157,10 @@ Things that surprise:
   the next deploy, so change the decorator instead.
 - A deploy matches Endpoints by name. Changing `ENDPOINT_NAME`, or removing the queue function,
   makes the next deploy delete that Endpoint and create one with a new id, and the web app's
-  `RUNPOD_ENDPOINT_ID` must then be changed to follow it.
+  `RUNPOD_ENDPOINT_ID` must then be changed to follow it. The Deploy endpoint workflow refuses
+  such a deploy unless `allow_new_endpoint` is on.
 - Workers receive the code through Runpod's network storage, so the Endpoint runs only in the
   data centers that have it.
-
-## Dry run of an Endpoint deploy
-
-The `Deploy endpoint` workflow (Actions tab, Run workflow) checks that an Endpoint deploy would
-keep the Endpoint the web app uses and builds the upload, without changing anything on Runpod.
-Only dry runs are supported for now: turn `dry_run` on, or the run fails at once. Give `sha`, a
-full 40-character commit SHA, to check that commit; leave it empty for the current head of
-`main`.
-
-It runs in the `production` environment with the `RUNPOD_DEPLOY_API_KEY` secret and the
-repository variable `RUNPOD_ENDPOINT_ID` (the live Endpoint's id), installs the `runpod` version
-from `pins.env`, and runs `web/scripts/deploy-endpoint.mjs`. That script reads `APP_NAME`, the
-App's flash environment (`default` unless `App(...)` names one) and `ENDPOINT_NAME` from
-`handler.py`, then refuses when:
-
-- Runpod has no Endpoint with the id `RUNPOD_ENDPOINT_ID`;
-- the Endpoint with that id isn't named exactly `ENDPOINT_NAME` (flash adds nothing to the name);
-- the App's flash environment holds an Endpoint the code doesn't name, which a deploy would delete;
-- the Endpoint with that id isn't in the App's flash environment, so a deploy would create a
-  second one.
-
-It reads the Endpoint with Runpod's REST API (`GET /v2/serverless/<id>`) and the environment with
-the GraphQL query `flashAppByName`, the same reads `rp flash deploy` makes. When every check
-passes it runs `rp flash deploy --build-only --python-version <PYTHON_VERSION>` from this folder
-with `RUNPOD_RUNTIME_TAG` set, which builds the upload and calls no Runpod API, and writes a
-summary naming the commit, the Endpoint, the runtime tag and the `runpod` version. The key reaches
-`rp` only through its environment, and any copy of it in `rp`'s output is replaced with `***`.
-
-If the first dry run fails on permissions, widen the scopes of `RUNPOD_DEPLOY_API_KEY` in the
-Runpod console (Deploy web uses the same key).
 
 ## Why a Job failed
 
