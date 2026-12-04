@@ -2,7 +2,8 @@ import http from "node:http";
 
 export const TEST_DEPLOY_KEY = "test-endpoint-deploy-key";
 
-const LIST_PAGE_SIZE = 2;
+const ENDPOINTS_PER_LIST_PAGE = 2;
+const FAKE_RP_REAL_DEPLOY_REPORT_PATH = "/fake/flash-deploy";
 
 export type RecordedRequest = {
   method: string;
@@ -19,7 +20,6 @@ type Script = {
   endpoints: Endpoint[];
   app?: { name: string; environments: FlashEnvironment[] };
   apiAnswer?: number;
-  // The account's Endpoints once a real `rp flash deploy` has run; unchanged when not given.
   endpointsAfterDeploy?: Endpoint[];
 };
 
@@ -129,8 +129,7 @@ export class FakeRunpodEndpoints {
       res.end(JSON.stringify(payload));
     };
 
-    // The fake rp's report of a real deploy: not a request to Runpod, so it isn't recorded.
-    if (path === "/fake/flash-deploy" && method === "POST") {
+    if (path === FAKE_RP_REAL_DEPLOY_REPORT_PATH && method === "POST") {
       this.deploys += 1;
       if (this.endpointsAfterDeploy) this.endpoints = this.endpointsAfterDeploy.map((endpoint) => ({ ...endpoint }));
       return reply(200, {});
@@ -155,9 +154,8 @@ export class FakeRunpodEndpoints {
       return reply(200, this.endpointAsRunpodReportsIt(endpoint));
     }
     if (path === "/v2/serverless" && method === "GET") {
-      // Pages as Runpod's REST API does (runpod's rp_cli/api.py list_all), two Endpoints a page.
       const start = Number(new URL(req.url ?? "/", this.url).searchParams.get("cursor") ?? "0");
-      const end = start + LIST_PAGE_SIZE;
+      const end = start + ENDPOINTS_PER_LIST_PAGE;
       return reply(200, {
         endpoints: this.endpoints.slice(start, end).map((endpoint) => this.endpointAsRunpodReportsIt(endpoint)),
         pagination: { hasNextPage: end < this.endpoints.length, nextCursor: end < this.endpoints.length ? String(end) : null },

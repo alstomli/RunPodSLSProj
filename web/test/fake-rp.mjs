@@ -8,8 +8,8 @@ const record = {
   runpodUrlOverride: process.env.DEPLOY_ENDPOINT_RUNPOD_URL,
 };
 fs.appendFileSync(process.env.FAKE_RP_RECORD, `${JSON.stringify(record)}\n`);
-// A real deploy (no --build-only) changes Runpod's Endpoints; tell the fake Runpod it happened.
-if (process.env.FAKE_RP_DEPLOYS_TO && !record.args.includes("--build-only")) {
+const isRealDeploy = !record.args.includes("--build-only");
+if (process.env.FAKE_RP_DEPLOYS_TO && isRealDeploy) {
   await fetch(`${process.env.FAKE_RP_DEPLOYS_TO}/fake/flash-deploy`, { method: "POST" });
 }
 process.stdout.write(process.env.FAKE_RP_STDOUT ?? "");
