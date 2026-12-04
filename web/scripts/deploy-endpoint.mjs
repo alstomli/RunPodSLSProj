@@ -67,6 +67,7 @@ function settingsFrom(env) {
   }
   return {
     dryRun: env.DRY_RUN === "true",
+    allowNewEndpoint: env.ALLOW_NEW_ENDPOINT === "true",
     apiKey: env.RUNPOD_API_KEY,
     endpointId: env.RUNPOD_ENDPOINT_ID,
     commit: env.COMMIT_SHA,
@@ -96,11 +97,6 @@ async function readEndpoint(settings) {
   const response = await askRunpod(settings, label, `${settings.apiBase}/v2/serverless/${encodeURIComponent(settings.endpointId)}`);
   const endpoint = response.status === 404 ? null : response.ok ? await response.json().catch(() => null) : undefined;
   if (endpoint === undefined) throw new DeployError(`Runpod answered ${response.status} to ${label}`);
-  if (endpoint === null) {
-    throw new DeployError(
-      `Runpod has no Endpoint with the id ${settings.endpointId} (RUNPOD_ENDPOINT_ID); a deploy would create a new one that the web app doesn't use`,
-    );
-  }
   return endpoint;
 }
 
@@ -140,15 +136,28 @@ async function readEnvironmentEndpoints(settings) {
   return environments.find((environment) => environment?.name === settings.environmentName)?.endpoints ?? [];
 }
 
-function checkEnvironment(settings, endpoints) {
-  const where = `the App's flash environment ${settings.appName}/${settings.environmentName}`;
-  const unnamed = endpoints.filter((endpoint) => endpoint.name !== settings.endpointName);
-  if (unnamed.length) {
-    const list = unnamed.map((endpoint) => `${JSON.stringify(endpoint.name)} (${endpoint.id})`).join(", ");
-    throw new DeployError(`${where} holds Endpoints the code doesn't name: ${list}; a deploy would delete them`);
+// The guard: calls refuse(reason) for each way the deploy would delete or replace the Endpoint the
+// web app uses. refuse throws unless allow_new_endpoint is on.
+async function guard(settings, refuse) {
+  const endpoint = await readEndpoint(settings);
+  if (endpoint === null) {
+    refuse(
+      `Runpod has no Endpoint with the id ${settings.endpointId} (RUNPOD_ENDPOINT_ID); a deploy would create a new one that the web app doesn't use`,
+    );
+  } else if (endpoint.name !== settings.endpointName) {
+    refuse(
+      `the Endpoint ${settings.endpointId} is named ${JSON.stringify(endpoint.name)}, but the code names ${JSON.stringify(settings.endpointName)}; a deploy would replace it with a new Endpoint`,
+    );
   }
-  if (!endpoints.some((endpoint) => endpoint.id === settings.endpointId)) {
-    throw new DeployError(
+  const endpoints = await readEnvironmentEndpoints(settings);
+  const where = `the App's flash environment ${settings.appName}/${settings.environmentName}`;
+  const unnamed = endpoints.filter((candidate) => candidate.name !== settings.endpointName);
+  if (unnamed.length) {
+    const list = unnamed.map((candidate) => `${JSON.stringify(candidate.name)} (${candidate.id})`).join(", ");
+    refuse(`${where} holds Endpoints the code doesn't name: ${list}; a deploy would delete them`);
+  }
+  if (!endpoints.some((candidate) => candidate.id === settings.endpointId)) {
+    refuse(
       `the Endpoint ${settings.endpointId} isn't in ${where}; a deploy would create a second Endpoint named ${JSON.stringify(settings.endpointName)} that the web app doesn't use`,
     );
   }
@@ -193,52 +202,61 @@ function runRp(settings, args) {
   });
 }
 
-function summary(settings) {
-  return [
+function summary(settings, { deployedId, allowed }) {
+  const lines = [
     `## Deploy endpoint: ${settings.dryRun ? "dry run" : "real deploy"}`,
     "",
     "| | |",
     "|---|---|",
     `| Commit | \`${settings.commit}\` |`,
-    `| Endpoint | \`${settings.endpointName}\` (\`${settings.endpointId}\`) |`,
+    `| Endpoint | \`${settings.endpointName}\` (\`${deployedId}\`) |`,
     `| Runtime container image tag | \`${settings.pins.RUNPOD_RUNTIME_TAG}\` |`,
     `| \`runpod\` version | \`${settings.pins.RUNPOD_VERSION}\` |`,
     `| Worker's Python | \`${settings.pins.PYTHON_VERSION}\` |`,
     "",
-    settings.dryRun
-      ? "Dry run: the upload was built and nothing on Runpod was changed."
-      : "Real deploy: the Endpoint was deployed and kept its id.",
-    "",
-  ].join("\n");
-}
-
-async function checkIdAfterDeploy(settings) {
-  const named = await readEndpointsNamed(settings, settings.endpointName);
-  const ids = named.map((endpoint) => endpoint.id);
-  if (ids.length !== 1 || ids[0] !== settings.endpointId) {
-    const found = ids.length ? `has the id ${ids.join(", ")}` : "is missing";
-    throw new DeployError(
-      `after the deploy, the Endpoint named ${JSON.stringify(settings.endpointName)} ${found}, not ${settings.endpointId} (RUNPOD_ENDPOINT_ID); the web app sends Jobs to an Endpoint that the deploy replaced`,
+  ];
+  if (settings.dryRun) {
+    lines.push("Dry run: the upload was built and nothing on Runpod was changed.");
+  } else if (deployedId === settings.endpointId) {
+    lines.push("Real deploy: the Endpoint was deployed and kept its id.");
+  } else {
+    lines.push(
+      "Real deploy: the Endpoint was deployed with a new id.",
+      "",
+      `The Endpoint's id changed from \`${settings.endpointId}\` to \`${deployedId}\`. Change the web pod's \`RUNPOD_ENDPOINT_ID\` and the repository variable \`RUNPOD_ENDPOINT_ID\` to \`${deployedId}\`; until then the web app sends Jobs to the old id.`,
     );
   }
+  if (allowed.length) lines.push("", ...allowed.map((reason) => `- Allowed by \`allow_new_endpoint\`: ${reason}`));
+  lines.push("");
+  return lines.join("\n");
+}
+
+// After a real deploy: the id of the one Endpoint named ENDPOINT_NAME. Without allow_new_endpoint
+// it must be RUNPOD_ENDPOINT_ID; with it, that single Endpoint is the one the deploy made.
+async function idAfterDeploy(settings) {
+  const ids = (await readEndpointsNamed(settings, settings.endpointName)).map((endpoint) => endpoint.id);
+  if (ids.length === 1 && (ids[0] === settings.endpointId || settings.allowNewEndpoint)) return ids[0];
+  const found = ids.length ? `has the id ${ids.join(", ")}` : "is missing";
+  throw new DeployError(
+    `after the deploy, the Endpoint named ${JSON.stringify(settings.endpointName)} ${found}, not ${settings.endpointId} (RUNPOD_ENDPOINT_ID); the web app sends Jobs to an Endpoint that the deploy replaced`,
+  );
 }
 
 async function deployEndpoint(settings) {
-  const endpoint = await readEndpoint(settings);
-  if (endpoint.name !== settings.endpointName) {
-    throw new DeployError(
-      `the Endpoint ${settings.endpointId} is named ${JSON.stringify(endpoint.name)}, but the code names ${JSON.stringify(settings.endpointName)}; a deploy would replace it with a new Endpoint`,
-    );
-  }
-  checkEnvironment(settings, await readEnvironmentEndpoints(settings));
+  const allowed = [];
+  await guard(settings, (reason) => {
+    if (!settings.allowNewEndpoint) throw new DeployError(reason);
+    log(`Allowed by ALLOW_NEW_ENDPOINT: ${reason}`);
+    allowed.push(reason);
+  });
   const args = ["flash", "deploy", ...(settings.dryRun ? ["--build-only"] : []), "--python-version", settings.pins.PYTHON_VERSION];
   const status = await runRp(settings, args);
   if (status !== 0) {
     const command = ["rp", "flash", "deploy", ...(settings.dryRun ? ["--build-only"] : [])].join(" ");
     throw new DeployError(`${command} exited with status ${status}; its output is above`);
   }
-  if (!settings.dryRun) await checkIdAfterDeploy(settings);
-  return summary(settings);
+  const deployedId = settings.dryRun ? settings.endpointId : await idAfterDeploy(settings);
+  return summary(settings, { deployedId, allowed });
 }
 
 try {

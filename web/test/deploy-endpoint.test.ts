@@ -58,6 +58,7 @@ function deployEndpoint(overrides: Record<string, string | undefined> = {}): Pro
     RUNPOD_ENDPOINT_ID: ENDPOINT_ID,
     COMMIT_SHA: COMMIT,
     DRY_RUN: "true",
+    ALLOW_NEW_ENDPOINT: "false",
     RUNPOD_API_BASE_URL: fake.url,
     RP_COMMAND: JSON.stringify([process.execPath, fakeRp]),
     FAKE_RP_RECORD: record,
@@ -232,8 +233,12 @@ describe("Deploy endpoint (dry run)", () => {
     runs.push(await deployEndpoint({ ...leaky, FAKE_RP_EXIT: "1" }));
     fake.script({ endpoints: [LIVE], app: APP_HOLDING_ONLY_THE_LIVE_ENDPOINT, apiAnswer: 401 });
     runs.push(await deployEndpoint());
+    fake.script({ endpoints: [], app: undefined, endpointsAfterDeploy: [{ id: "newid0000000001", name: ENDPOINT_NAME }] });
+    runs.push(await deployEndpoint({ ...leaky, DRY_RUN: "false", ALLOW_NEW_ENDPOINT: "true" }));
+    fake.script({ endpoints: [LIVE], app: APP_HOLDING_ONLY_THE_LIVE_ENDPOINT, endpointsAfterDeploy: [] });
+    runs.push(await deployEndpoint({ ...leaky, DRY_RUN: "false" }));
 
-    expect(runs.map((run) => run.status)).toEqual([0, 1, 1]);
+    expect(runs.map((run) => run.status)).toEqual([0, 1, 1, 0, 1]);
     expect(runs[0].rpRuns[0].apiKey).toBe(TEST_DEPLOY_KEY);
     expect(runs[0].rpRuns[0].args.join(" ")).not.toContain(TEST_DEPLOY_KEY);
     expect(runs[0].stderr).toContain("using key ***");
@@ -335,5 +340,69 @@ describe("Deploy endpoint (real deploy)", () => {
     expect(run.summary).toBe("");
     expect(fake.requests.map((request) => request.path)).not.toContain("/v2/serverless");
     expect(run.stderr.endsWith("Deploy endpoint failed: rp flash deploy exited with status 1; its output is above\n")).toBe(true);
+  });
+});
+
+const OLD = { id: "q6j9yrgkspdmbz", name: "flux_dev_worker" };
+const GUARDED_CASES = [
+  ["Runpod has no Endpoint with the given id", { endpoints: [], app: { name: APP_NAME, environments: [{ name: "default", endpoints: [] }] } }],
+  ["the Endpoint with the given id has another name", { endpoints: [{ ...LIVE, name: OLD.name }], app: { name: APP_NAME, environments: [{ name: "default", endpoints: [{ ...LIVE, name: OLD.name }] }] } }],
+  ["the environment holds an Endpoint the code doesn't name", { endpoints: [LIVE, OLD], app: { name: APP_NAME, environments: [{ name: "default", endpoints: [LIVE, OLD] }] } }],
+  ["the Endpoint isn't in the App's environment", { endpoints: [LIVE], app: undefined }],
+] as const;
+
+describe("Deploy endpoint's guard on a real deploy", () => {
+  it.each(GUARDED_CASES)("refuses, before rp runs, when %s and allow_new_endpoint is off", async (_why, state) => {
+    fake.script({ endpoints: [...state.endpoints], app: state.app && { name: state.app.name, environments: [...state.app.environments] } });
+
+    const run = await deployEndpoint({ DRY_RUN: "false" });
+
+    expect(run.status).toBe(1);
+    expect(run.rpRuns).toEqual([]);
+    expect(fake.deploys).toBe(0);
+    expect(run.summary).toBe("");
+    expect(run.stderr).toMatch(/^Deploy endpoint failed: .+\n$/);
+  });
+
+  it.each(GUARDED_CASES)("deploys when %s and allow_new_endpoint is on, listing what it allowed", async (_why, state) => {
+    fake.script({
+      endpoints: [...state.endpoints],
+      app: state.app && { name: state.app.name, environments: [...state.app.environments] },
+      endpointsAfterDeploy: [LIVE],
+    });
+
+    const run = await deployEndpoint({ DRY_RUN: "false", ALLOW_NEW_ENDPOINT: "true" });
+
+    expect(run.status, run.stderr).toBe(0);
+    expect(fake.deploys).toBe(1);
+    expect(run.summary).toContain("Allowed by `allow_new_endpoint`: ");
+    expect(run.stderr).toContain("Allowed by ALLOW_NEW_ENDPOINT: ");
+  });
+});
+
+describe("Deploy endpoint with allow_new_endpoint", () => {
+  const NEW_ID = "newid0000000001";
+  const BEFORE_THE_RENAME = { id: ENDPOINT_ID, name: "flux_dev_worker" };
+
+  it("deploys a renamed Endpoint, and the summary names the new id and both places to change to it", async () => {
+    fake.script({
+      endpoints: [BEFORE_THE_RENAME],
+      app: { name: APP_NAME, environments: [{ name: "default", endpoints: [BEFORE_THE_RENAME] }] },
+      endpointsAfterDeploy: [{ id: NEW_ID, name: ENDPOINT_NAME }],
+    });
+
+    const run = await deployEndpoint({ DRY_RUN: "false", ALLOW_NEW_ENDPOINT: "true" });
+
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.rpRuns.map((rpRun) => rpRun.args)).toEqual([["flash", "deploy", "--python-version", pins().PYTHON_VERSION]]);
+    expect(fake.deploys).toBe(1);
+    expect(run.summary).toContain(`| Endpoint | \`${ENDPOINT_NAME}\` (\`${NEW_ID}\`) |`);
+    expect(run.summary).toContain(
+      `The Endpoint's id changed from \`${ENDPOINT_ID}\` to \`${NEW_ID}\`. Change the web pod's \`RUNPOD_ENDPOINT_ID\` and the repository variable \`RUNPOD_ENDPOINT_ID\` to \`${NEW_ID}\`; until then the web app sends Jobs to the old id.`,
+    );
+    expect(run.summary).toContain(
+      `Allowed by \`allow_new_endpoint\`: the Endpoint ${ENDPOINT_ID} is named "flux_dev_worker", but the code names "${ENDPOINT_NAME}"`,
+    );
+    expect(run.stdout).toBe(run.summary);
   });
 });
