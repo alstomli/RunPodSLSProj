@@ -91,6 +91,36 @@ Things that surprise:
 - Workers receive the code through Runpod's network storage, so the Endpoint runs only in the
   data centers that have it.
 
+## Dry run of an Endpoint deploy
+
+The `Deploy endpoint` workflow (Actions tab, Run workflow) checks that an Endpoint deploy would
+keep the Endpoint the web app uses and builds the upload, without changing anything on Runpod.
+Only dry runs are supported for now: turn `dry_run` on, or the run fails at once. Give `sha`, a
+full 40-character commit SHA, to check that commit; leave it empty for the current head of
+`main`.
+
+It runs in the `production` environment with the `RUNPOD_DEPLOY_API_KEY` secret and the
+repository variable `RUNPOD_ENDPOINT_ID` (the live Endpoint's id), installs the `runpod` version
+from `pins.env`, and runs `web/scripts/deploy-endpoint.mjs`. That script reads `APP_NAME`, the
+App's flash environment (`default` unless `App(...)` names one) and `ENDPOINT_NAME` from
+`handler.py`, then refuses when:
+
+- Runpod has no Endpoint with the id `RUNPOD_ENDPOINT_ID`;
+- the Endpoint with that id isn't named exactly `ENDPOINT_NAME` (flash adds nothing to the name);
+- the App's flash environment holds an Endpoint the code doesn't name, which a deploy would delete;
+- the Endpoint with that id isn't in the App's flash environment, so a deploy would create a
+  second one.
+
+It reads the Endpoint with Runpod's REST API (`GET /v2/serverless/<id>`) and the environment with
+the GraphQL query `flashAppByName`, the same reads `rp flash deploy` makes. When every check
+passes it runs `rp flash deploy --build-only --python-version <PYTHON_VERSION>` from this folder
+with `RUNPOD_RUNTIME_TAG` set, which builds the upload and calls no Runpod API, and writes a
+summary naming the commit, the Endpoint, the runtime tag and the `runpod` version. The key reaches
+`rp` only through its environment, and any copy of it in `rp`'s output is replaced with `***`.
+
+If the first dry run fails on permissions, widen the scopes of `RUNPOD_DEPLOY_API_KEY` in the
+Runpod console (Deploy web uses the same key).
+
 ## Why a Job failed
 
 The Job's status (the console's Requests tab, or `/status/<job id>`) has the reason in `error`.
