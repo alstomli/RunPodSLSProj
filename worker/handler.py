@@ -1,4 +1,4 @@
-"""Runpod Serverless worker that generates images with FLUX.1-dev."""
+"""The Worker: generates Images with FLUX.1-dev for the Endpoint. See README.md."""
 
 import base64
 import io
@@ -13,6 +13,8 @@ os.environ["TRANSFORMERS_OFFLINE"] = "1"
 import runpod
 
 MODEL_ID = "black-forest-labs/FLUX.1-dev"
+APP_NAME = "flux-image-worker"
+ENDPOINT_NAME = "flux_dev_worker_v2"
 CACHE_ROOT = Path("/runpod-volume/huggingface-cache/hub")
 
 MIN_SIZE, MAX_SIZE, SIZE_STEP = 256, 1536, 16
@@ -77,8 +79,8 @@ def resolve_snapshot(model_id=MODEL_ID, cache_root=CACHE_ROOT):
         if (snapshot / "model_index.json").is_file():
             return snapshot
     raise RuntimeError(
-        f"{model_id} is not in {cache_root}. Check the endpoint's Model field "
-        "and Hugging Face token."
+        f"{model_id} is not in {cache_root}. Check the queue function's model= "
+        "and that the Runpod secret hf_token holds a Hugging Face token with access."
     )
 
 
@@ -113,14 +115,30 @@ def generate(settings):
     return base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
-def handler(event):
+app = runpod.App(APP_NAME)
+
+
+@app.queue(
+    name=ENDPOINT_NAME,
+    gpu=[runpod.GpuGroup.AMPERE_48, runpod.GpuGroup.ADA_48_PRO],
+    workers=(0, 2),
+    idle_timeout=60,
+    execution_timeout_ms=300_000,
+    container_disk_gb=20,
+    flashboot=True,
+    min_cuda_version="12.8",
+    model=runpod.Model(MODEL_ID),
+    env={"HF_TOKEN": runpod.Secret("hf_token")},
+)
+def generate_image(**job_input):
     try:
-        settings = validate(event.get("input"))
+        settings = validate(job_input)
     except ValueError as error:
         return {"error": str(error)}
     return {"image_base64": generate(settings), **settings}
 
 
-if __name__ == "__main__":
+@generate_image.init
+def start_worker():
+    global pipe
     pipe = load_pipeline()
-    runpod.serverless.start({"handler": handler})

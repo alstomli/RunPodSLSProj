@@ -1,6 +1,6 @@
-"""Job seam: a job event goes in, a result comes out. Only the pipeline is fake.
+"""Job seam: a Job's input goes in, a result comes out. Only the pipeline is fake.
 
-Needs PyTorch and Pillow, so run it in the worker image.
+See README.md for how to run these and what `.local()` leaves untested.
 """
 
 import base64
@@ -34,7 +34,7 @@ class JobTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def run_job(self, **job_input):
-        return handler.handler({"id": "test", "input": job_input})
+        return handler.generate_image.local(**job_input)
 
     def test_prompt_only_uses_defaults(self):
         result = self.run_job(prompt="  a cat ")
@@ -113,11 +113,11 @@ class JobTests(unittest.TestCase):
                 result = self.run_job(**job_input)
                 self.assertEqual(list(result), ["error"])
                 self.assertIn(field, result["error"])
-        for job_input in (None, "a cat", ["a cat"]):
-            with self.subTest(job_input=job_input):
-                self.assertIn("error", handler.handler({"input": job_input}))
-        self.assertIn("error", handler.handler({}))
         self.assertEqual(self.pipe.calls, [])
+
+    def test_queue_function_runs_only_through_runpod(self):
+        with self.assertRaisesRegex(TypeError, "runpod queue handle"):
+            handler.generate_image(prompt="x")
 
     def test_pipeline_failure_fails_the_job(self):
         with mock.patch.object(handler, "pipe", side_effect=RuntimeError("out of memory")):
@@ -160,7 +160,7 @@ class StartupTests(unittest.TestCase):
         self.assertEqual(self.resolve(), "bbb")
 
     def test_missing_model_says_what_to_check(self):
-        with self.assertRaisesRegex(RuntimeError, "Model field.*token"):
+        with self.assertRaisesRegex(RuntimeError, "model=.*hf_token"):
             self.resolve()
 
 
