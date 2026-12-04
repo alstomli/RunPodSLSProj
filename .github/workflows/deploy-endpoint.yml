@@ -1,0 +1,80 @@
+name: Deploy endpoint
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full commit SHA whose Worker to deploy; leave empty for the current head of main
+        required: false
+        type: string
+      dry_run:
+        description: Do every check and build the upload, but leave Runpod unchanged (real deploys aren't supported yet)
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-endpoint
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    steps:
+      - name: Refuse a real deploy, which isn't supported yet
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [ "$DRY_RUN" != "true" ]; then
+            echo "::error::Deploy endpoint failed: real deploys aren't supported yet; run it again with dry_run on"
+            exit 1
+          fi
+
+      - name: Take the given SHA, or the current head of main when none is given, and refuse anything that isn't a full commit SHA
+        id: sha
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          GIVEN_SHA: ${{ inputs.sha }}
+        run: |
+          sha="$GIVEN_SHA"
+          if [ -z "$sha" ]; then
+            sha=$(gh api "repos/$GH_REPO/commits/main" --jq .sha)
+            echo "No SHA given; deploying $sha, the current head of main." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Deploy endpoint failed: the sha \"$sha\" isn't a full commit SHA (40 lowercase hex characters)"
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ steps.sha.outputs.sha }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Install the rp command at the runpod version in pins.env
+        working-directory: worker
+        run: |
+          set -a
+          . ./pins.env
+          set +a
+          uv tool install --python "$PYTHON_VERSION" "runpod==$RUNPOD_VERSION"
+
+      - name: Check the deploy would keep the Endpoint, then build the upload
+        env:
+          RUNPOD_API_KEY: ${{ secrets.RUNPOD_DEPLOY_API_KEY }}
+          RUNPOD_ENDPOINT_ID: ${{ vars.RUNPOD_ENDPOINT_ID }}
+          COMMIT_SHA: ${{ steps.sha.outputs.sha }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: node web/scripts/deploy-endpoint.mjs
