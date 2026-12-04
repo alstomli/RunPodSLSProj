@@ -17,6 +17,9 @@ APP_NAME = "flux-image-worker"
 ENDPOINT_NAME = "flux_dev_worker_v2"
 CACHE_ROOT = Path("/runpod-volume/huggingface-cache/hub")
 
+# Runpod's own logger: on an Endpoint it writes the same levelled JSON lines as the runtime.
+log = runpod.RunPodLogger()
+
 MIN_SIZE, MAX_SIZE, SIZE_STEP = 256, 1536, 16
 MAX_STEPS = 50
 MAX_GUIDANCE = 20.0
@@ -139,7 +142,7 @@ def generate_image(**job_input):
         settings = validate(job_input)
     except ValueError as error:
         # Runpod logs a returned error only at debug level, so say it here.
-        print(f"Job refused: {error}", flush=True)
+        log.warn(f"Job refused: {error}")
         return {"error": str(error)}
     return {"image_base64": generate(settings), **settings}
 

@@ -82,9 +82,10 @@ Things that surprise:
 The Job's status (the console's Requests tab, or `/status/<job id>`) has the reason in `error`.
 The Endpoint's Logs tab has it too:
 
-- A refused Job (bad input) logs `Job refused: <reason>`, written by `handler.py`. The Job id
-  isn't passed to the queue function, so the line doesn't carry it; a Worker runs one Job at a
-  time, so Runpod's `Started.` line just before it does.
+- A refused Job (bad input) logs `Job refused: <reason>` at level `WARN`, written by `handler.py`
+  with Runpod's own logger (`runpod.RunPodLogger`), so it follows `RUNPOD_LOG_LEVEL` like Runpod's
+  lines. The Job id isn't passed to the queue function, so the line's `requestId` is empty; a
+  Worker runs one Job at a time, so Runpod's `Started.` line just before it carries the id.
 - An exception while generating is logged by Runpod as `Captured Handler Exception`, with the
   Job id, the message and the traceback; the Job's `error` holds the same as JSON.
 - FLUX failing to load at Worker start prints a traceback, and the Worker stops before taking a

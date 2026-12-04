@@ -126,7 +126,7 @@ class JobTests(unittest.TestCase):
         result = self.run_job(prompt="a secret garden", width=1000)
 
         self.assertEqual(result, {"error": "width must be divisible by 16"})
-        self.assertEqual(self.worker_log, "Job refused: width must be divisible by 16\n")
+        self.assertEqual(self.worker_log, "WARN   | Job refused: width must be divisible by 16\n")
 
     def test_queue_function_runs_only_through_runpod(self):
         with self.assertRaisesRegex(TypeError, "runpod queue handle"):
