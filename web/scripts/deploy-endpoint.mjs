@@ -18,7 +18,7 @@ query getFlashAppByName($flashAppName: String!) {
     }
 }
 `;
-const workerFolder = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "worker");
+const REPO_WORKER_FOLDER = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "worker");
 
 class DeployError extends Error {}
 
@@ -28,7 +28,7 @@ const messageOf = (error) => (error instanceof Error ? error.message : String(er
 
 const withoutTrailingSlashes = (url) => url.replace(/\/+$/, "");
 
-function readPins() {
+function readPins(workerFolder) {
   const pins = {};
   for (const line of fs.readFileSync(path.join(workerFolder, "pins.env"), "utf8").split(/\r?\n/)) {
     const match = line.match(/^([A-Z_]+)=(.*)$/);
@@ -45,7 +45,7 @@ function pythonString(code, name) {
   return match[1];
 }
 
-function readWorkerCode() {
+function readWorkerCode(workerFolder) {
   const code = fs.readFileSync(path.join(workerFolder, "handler.py"), "utf8");
   const app = code.match(/\bApp\(\s*APP_NAME\s*(?:,\s*env\s*=\s*"([^"]+)"\s*)?\)/);
   if (!app) throw new DeployError('worker/handler.py has no App(APP_NAME) or App(APP_NAME, env="...")');
@@ -60,6 +60,7 @@ function readWorkerCode() {
 }
 
 function settingsFrom(env) {
+  const workerFolder = path.resolve(env.WORKER_FOLDER || REPO_WORKER_FOLDER);
   const missing = ["RUNPOD_API_KEY", "RUNPOD_ENDPOINT_ID", "COMMIT_SHA"].filter((name) => !env[name]);
   if (missing.length) throw new DeployError(`missing ${missing.join(", ")}`);
   if (env.DRY_RUN !== "true" && env.DRY_RUN !== "false") {
@@ -73,8 +74,9 @@ function settingsFrom(env) {
     commit: env.COMMIT_SHA,
     apiBase: withoutTrailingSlashes(env.RUNPOD_API_BASE_URL || "https://api.runpod.io"),
     rpCommand: env.RP_COMMAND ? JSON.parse(env.RP_COMMAND) : ["rp"],
-    pins: readPins(),
-    ...readWorkerCode(),
+    workerFolder,
+    pins: readPins(workerFolder),
+    ...readWorkerCode(workerFolder),
   };
 }
 
@@ -171,7 +173,7 @@ function runRp(settings, args) {
   const [command, ...prefix] = settings.rpCommand;
   return new Promise((resolve, reject) => {
     const child = spawn(command, [...prefix, ...args], {
-      cwd: workerFolder,
+      cwd: settings.workerFolder,
       env: { ...process.env, RUNPOD_RUNTIME_TAG: settings.pins.RUNPOD_RUNTIME_TAG },
       stdio: ["ignore", "pipe", "pipe"],
     });

@@ -269,6 +269,23 @@ describe("Deploy endpoint (dry run)", () => {
     expect(run.stderr).toBe(`Deploy endpoint failed: Runpod answered 401 to GET /v2/serverless/${ENDPOINT_ID}\n`);
   });
 
+  it("deploys the Worker folder WORKER_FOLDER names, with that folder's pins", async () => {
+    const chosenWorker = path.join(scratch, "chosen-commit", "worker");
+    fs.mkdirSync(chosenWorker, { recursive: true });
+    fs.copyFileSync(path.join(workerFolder, "handler.py"), path.join(chosenWorker, "handler.py"));
+    fs.writeFileSync(path.join(chosenWorker, "pins.env"), "RUNPOD_VERSION=9.9.9\nRUNPOD_RUNTIME_TAG=chosen-tag\nPYTHON_VERSION=3.99\n");
+    fake.script({ endpoints: [LIVE], app: APP_HOLDING_ONLY_THE_LIVE_ENDPOINT });
+
+    const run = await deployEndpoint({ WORKER_FOLDER: chosenWorker });
+
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.rpRuns).toHaveLength(1);
+    expect(fs.realpathSync(run.rpRuns[0].cwd)).toBe(fs.realpathSync(chosenWorker));
+    expect(run.rpRuns[0].args).toEqual(["flash", "deploy", "--build-only", "--python-version", "3.99"]);
+    expect(run.rpRuns[0].runtimeTag).toBe("chosen-tag");
+    expect(run.summary).toContain("9.9.9");
+  });
+
   it("is not stopped by an Endpoint outside the App's flash environment, and reads the App by its name in the code", async () => {
     const elsewhere = { id: "q6j9yrgkspdmbz", name: "flux_dev_worker" };
     fake.script({
