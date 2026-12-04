@@ -128,7 +128,11 @@ app = runpod.App(APP_NAME)
     flashboot=True,
     min_cuda_version="12.8",
     model=runpod.Model(MODEL_ID),
-    env={"HF_TOKEN": runpod.Secret("hf_token")},
+    env={
+        "HF_TOKEN": runpod.Secret("hf_token"),
+        # Seconds a Worker has to load FLUX before Runpod stops it; the decorator has no setting.
+        "RUNPOD_INIT_TIMEOUT": "900",
+    },
 )
 def generate_image(**job_input):
     try:

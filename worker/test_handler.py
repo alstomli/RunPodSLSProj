@@ -164,5 +164,13 @@ class StartupTests(unittest.TestCase):
             self.resolve()
 
 
+class EndpointTests(unittest.TestCase):
+    def test_workers_get_time_to_load_flux_before_runpod_stops_them(self):
+        # Runpod's default is 420 s, and the decorator has no init timeout setting.
+        init_timeout = handler.generate_image.spec.env["RUNPOD_INIT_TIMEOUT"]
+        self.assertIsInstance(init_timeout, str)
+        self.assertGreaterEqual(int(init_timeout), 600)
+
+
 if __name__ == "__main__":
     unittest.main()
