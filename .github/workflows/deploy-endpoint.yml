@@ -31,7 +31,7 @@ jobs:
     timeout-minutes: 30
     environment: production
     steps:
-      - name: Take the given SHA, or the current head of main when none is given, and refuse anything that isn't a full commit SHA
+      - name: Take the given SHA, or the current head of main when none is given, and refuse anything that isn't a full commit SHA on main
         id: sha
         env:
           GH_TOKEN: ${{ github.token }}
@@ -47,11 +47,23 @@ jobs:
             echo "::error::Deploy endpoint failed: the sha \"$sha\" isn't a full commit SHA (40 lowercase hex characters)"
             exit 1
           fi
+          place=$(gh api "repos/$GH_REPO/compare/main...$sha" --jq .status 2>/dev/null || true)
+          if [ "$place" != "behind" ] && [ "$place" != "identical" ]; then
+            echo "::error::Deploy endpoint failed: the commit $sha isn't on main; only commits on main, which have passed check-worker, can be deployed"
+            exit 1
+          fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@v5
+      - name: Check out the workflow's own ref, whose deploy script and guard run
+        uses: actions/checkout@v5
+
+      - name: Check out only the Worker folder of the commit to deploy
+        uses: actions/checkout@v5
         with:
           ref: ${{ steps.sha.outputs.sha }}
+          path: deployed-commit
+          sparse-checkout: worker
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
@@ -59,9 +71,13 @@ jobs:
 
       - uses: astral-sh/setup-uv@v6
 
-      - name: Install the rp command at the runpod version in pins.env
-        working-directory: worker
+      - name: Install the rp command at the runpod version in the deployed commit's pins.env, or refuse a commit from before this workflow, which has none
+        working-directory: deployed-commit/worker
         run: |
+          if [ ! -f pins.env ]; then
+            echo "::error::Deploy endpoint failed: the commit's worker/ has no pins.env, so it predates this workflow; deploy it by hand as worker/README.md's \"Deploying by hand\" says"
+            exit 1
+          fi
           set -a
           . ./pins.env
           set +a
@@ -72,6 +88,7 @@ jobs:
           RUNPOD_API_KEY: ${{ secrets.RUNPOD_DEPLOY_API_KEY }}
           RUNPOD_ENDPOINT_ID: ${{ vars.RUNPOD_ENDPOINT_ID }}
           COMMIT_SHA: ${{ steps.sha.outputs.sha }}
+          WORKER_FOLDER: deployed-commit/worker
           DRY_RUN: ${{ inputs.dry_run }}
           ALLOW_NEW_ENDPOINT: ${{ inputs.allow_new_endpoint }}
         run: node web/scripts/deploy-endpoint.mjs
