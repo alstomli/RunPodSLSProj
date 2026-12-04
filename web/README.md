@@ -9,7 +9,7 @@ Needs Node 22.15 or newer (the OpenTelemetry packages that push the metrics requ
 
 ## Configuration
 
-Read from environment variables when the server starts; the server refuses to start if one is missing.
+Read from environment variables when the server starts; the server refuses to start if a required one is missing.
 Nothing is baked in at build time, and the browser never talks to Supabase or Runpod.
 
 | Variable | What it holds |
@@ -17,14 +17,23 @@ Nothing is baked in at build time, and the browser never talks to Supabase or Ru
 | `SUPABASE_URL` | The Supabase project's URL |
 | `SUPABASE_ANON_KEY` | The Supabase anon key |
 | `SUPABASE_SERVICE_ROLE_KEY` | The Supabase service key (the Job follower uses it, the server once at start to store the limits below, the Jobs route to record Runpod's refusal of a Job, and the metrics to count the Jobs that count against the Site limit) |
-| `RUNPOD_API_KEY` | The Runpod API key |
-| `RUNPOD_ENDPOINT_ID` | The Endpoint to send Jobs to |
+| `RUNPOD_API_KEY` | Required unless `USE_V2_ENDPOINT` is `true`. The Runpod API key for the Endpoint below |
+| `RUNPOD_ENDPOINT_ID` | Required unless `USE_V2_ENDPOINT` is `true`. The Endpoint to send Jobs to |
 | `RUNPOD_API_BASE` | Optional. Overrides `https://api.runpod.ai/v2/<endpoint id>` |
+| `USE_V2_ENDPOINT` | Optional, default `false`. `true` sends every Runpod call to the v2 Endpoint below instead of the one above |
+| `RUNPOD_API_KEY_V2` | Required when `USE_V2_ENDPOINT` is `true`. The Runpod API key for the v2 Endpoint |
+| `RUNPOD_ENDPOINT_ID_V2` | Required when `USE_V2_ENDPOINT` is `true`. The v2 Endpoint, the one `worker/` deploys (see `worker/README.md`) |
+| `RUNPOD_API_BASE_V2` | Optional. Overrides `https://api.runpod.ai/v2/<v2 endpoint id>` |
 | `USER_LIMIT` | Optional, default `20`. The User limit: the most Jobs one User may have counted in any 24 hours |
 | `SITE_LIMIT` | Optional, default `200`. The Site limit: the most Jobs all Users together may have counted in any 24 hours |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Optional. Grafana Cloud's OTLP endpoint, as the stack's OpenTelemetry tile gives it (it ends in `/otlp`; the app adds `/v1/metrics`) |
 | `OTEL_EXPORTER_OTLP_HEADERS` | Optional. The headers that hold the Grafana Cloud credentials, as the same tile gives them (`Authorization=Basic%20<token>`). A secret |
 | `METRICS_PUSH_INTERVAL_MS` | Optional, default `60000`. How often the metrics are pushed, in milliseconds |
+
+`USE_V2_ENDPOINT` picks one Endpoint, with its own API key, for submitting, following and cancelling every Job; any
+value other than `true` or `false` (lower case) stops the server from starting. The app doesn't record which Endpoint
+a Job went to, so after a change the Job follower asks the newly chosen Endpoint about Jobs sent to the other one, and
+those Jobs may fail as expired. Change it, and restart, only when no Job is running.
 
 Metrics are on when both `OTEL_EXPORTER_OTLP_*` variables are set and off when neither is: the server then sends
 nothing and behaves as it did before metrics existed. With exactly one set, the server refuses to start and names
@@ -371,6 +380,9 @@ real email address, password or key in this repository.
      | `SUPABASE_SERVICE_ROLE_KEY` | the service role key from step 1 |
      | `RUNPOD_ENDPOINT_ID` | the FLUX.1-dev Endpoint's id |
      | `RUNPOD_API_KEY` | `{{ RUNPOD_SECRET_<name> }}`, the Secret from step 4 |
+
+     To send Jobs to the v2 Endpoint instead, also set `USE_V2_ENDPOINT`, `RUNPOD_ENDPOINT_ID_V2` and
+     `RUNPOD_API_KEY_V2` (see [Configuration](#configuration)), with the key as a Secret like `RUNPOD_API_KEY`.
 
    The app is then at `https://<pod id>-3000.proxy.runpod.net`. Sign in with the User from step 3.
    If the pod's logs say `Missing environment variable(s): ...`, add that variable and restart.
