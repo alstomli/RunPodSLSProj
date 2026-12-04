@@ -286,6 +286,22 @@ describe("Deploy endpoint (dry run)", () => {
     expect(run.summary).toContain("9.9.9");
   });
 
+  it("refuses, before any request, a Worker folder from before this workflow, which has no pins.env", async () => {
+    const olderWorker = path.join(scratch, "older-commit", "worker");
+    fs.mkdirSync(olderWorker, { recursive: true });
+    fs.copyFileSync(path.join(workerFolder, "handler.py"), path.join(olderWorker, "handler.py"));
+    fake.script({ endpoints: [LIVE], app: APP_HOLDING_ONLY_THE_LIVE_ENDPOINT });
+
+    const run = await deployEndpoint({ WORKER_FOLDER: olderWorker });
+
+    expect(run.status).toBe(1);
+    expect(fake.requests).toEqual([]);
+    expect(run.rpRuns).toEqual([]);
+    expect(run.stderr).toBe(
+      "Deploy endpoint failed: the commit's worker/ has no pins.env, so it predates this workflow; deploy it by hand as worker/README.md's \"Deploying by hand\" says\n",
+    );
+  });
+
   it("is not stopped by an Endpoint outside the App's flash environment, and reads the App by its name in the code", async () => {
     const elsewhere = { id: "q6j9yrgkspdmbz", name: "flux_dev_worker" };
     fake.script({

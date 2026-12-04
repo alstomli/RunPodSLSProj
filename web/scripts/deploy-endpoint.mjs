@@ -29,8 +29,14 @@ const messageOf = (error) => (error instanceof Error ? error.message : String(er
 const withoutTrailingSlashes = (url) => url.replace(/\/+$/, "");
 
 function readPins(workerFolder) {
+  const pinsFile = path.join(workerFolder, "pins.env");
+  if (!fs.existsSync(pinsFile)) {
+    throw new DeployError(
+      `the commit's worker/ has no pins.env, so it predates this workflow; deploy it by hand as worker/README.md's "Deploying by hand" says`,
+    );
+  }
   const pins = {};
-  for (const line of fs.readFileSync(path.join(workerFolder, "pins.env"), "utf8").split(/\r?\n/)) {
+  for (const line of fs.readFileSync(pinsFile, "utf8").split(/\r?\n/)) {
     const match = line.match(/^([A-Z_]+)=(.*)$/);
     if (match) pins[match[1]] = match[2];
   }
