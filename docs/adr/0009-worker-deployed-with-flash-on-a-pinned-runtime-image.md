@@ -5,7 +5,7 @@ The Worker is declared in `worker/handler.py` with the `runpod` package's `App` 
 ## Consequences
 
 - The Endpoint's settings (GPU pools, workers, timeouts, Model, secrets) live in the decorator, not in the console. A change made in the console may be overwritten by the next deploy.
-- The decorator cannot set an init timeout or exclude one GPU type inside a pool, so those are whatever Runpod sets. Check them after a deploy.
+- The decorator cannot set an init timeout or exclude one GPU type inside a pool. The init timeout is set instead through the `RUNPOD_INIT_TIMEOUT` environment variable in the decorator, which Runpod uses when the Endpoint's own init timeout is unset. No GPU type is excluded.
 - Deploys match Endpoints by name within the App's flash environment: renaming or removing the decorated function makes the next deploy delete that Endpoint and create one with a new id, which `RUNPOD_ENDPOINT_ID` in the web app must then follow.
 - Our code reaches Workers through Runpod's network storage, so the Endpoint runs only in the data centers the SDK lists as having it (11 at `runpod` 2.4.1).
 - The Hugging Face token is a Runpod secret named in the decorator; Runpod uses it to stage the gated FLUX weights before a Worker starts. Our code still never downloads.

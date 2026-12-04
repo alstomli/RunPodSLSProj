@@ -58,9 +58,11 @@ In PowerShell, set the tag first: `$env:RUNPOD_RUNTIME_TAG = "runpod-sdk-runtime
 `rp flash deploy --python-version 3.12`. Pick a newer tag only on purpose: they are listed on
 Docker Hub as `runpod/queue-gpu:py3.12-<tag>`.
 
-After a deploy, read the Endpoint back in the console and check the settings the decorator cannot
-set. The init timeout must be at least about 600 s, to leave time to load FLUX (the console
-Endpoint used 900 s); send no Jobs until it is. GPU types inside a pool cannot be excluded.
+The decorator has no init timeout setting, so `handler.py` sets the environment variable
+`RUNPOD_INIT_TIMEOUT` to 900 s instead, as the console Endpoint had: time to load FLUX before
+Runpod stops a Worker. Runpod's default is 420 s. Every deploy sends it, but an init timeout set
+on the Endpoint itself wins over it, so leave that one unset. GPU types inside a pool cannot be
+excluded.
 
 Things that surprise:
 
