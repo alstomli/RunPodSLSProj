@@ -305,4 +305,35 @@ describe("Deploy endpoint (real deploy)", () => {
     expect(run.summary).not.toContain("Dry run");
     expect(run.stdout).toBe(run.summary);
   });
+
+  it.each([
+    ["has another id", [{ id: "newid0000000001", name: ENDPOINT_NAME }], "has the id newid0000000001"],
+    ["is gone", [{ id: "q6j9yrgkspdmbz", name: "flux_dev_worker" }], "is missing"],
+  ])("fails, and writes no summary, when after the deploy the Endpoint the code names %s", async (_why, after, found) => {
+    const others = [
+      { id: "other0000000001", name: "other_a" },
+      { id: "other0000000002", name: "other_b" },
+    ];
+    fake.script({ endpoints: [LIVE], app: APP_HOLDING_ONLY_THE_LIVE_ENDPOINT, endpointsAfterDeploy: [...others, ...after] });
+
+    const run = await deployEndpoint({ DRY_RUN: "false" });
+
+    expect(run.status).toBe(1);
+    expect(fake.deploys).toBe(1);
+    expect(run.summary).toBe("");
+    expect(run.stderr).toBe(
+      `Deploy endpoint failed: after the deploy, the Endpoint named "${ENDPOINT_NAME}" ${found}, not ${ENDPOINT_ID} (RUNPOD_ENDPOINT_ID); the web app sends Jobs to an Endpoint that the deploy replaced\n`,
+    );
+  });
+
+  it("fails with a one-line error, and confirms nothing, when the real rp flash deploy exits non-zero", async () => {
+    fake.script({ endpoints: [LIVE], app: APP_HOLDING_ONLY_THE_LIVE_ENDPOINT });
+
+    const run = await deployEndpoint({ DRY_RUN: "false", FAKE_RP_EXIT: "1", FAKE_RP_STDERR: "Error: GPU pool unavailable\n" });
+
+    expect(run.status).toBe(1);
+    expect(run.summary).toBe("");
+    expect(fake.requests.map((request) => request.path)).not.toContain("/v2/serverless");
+    expect(run.stderr.endsWith("Deploy endpoint failed: rp flash deploy exited with status 1; its output is above\n")).toBe(true);
+  });
 });
