@@ -41,7 +41,8 @@ function.
 The Owner deploys by hand; nothing in CI does. Once per account:
 
 1. Install the `rp` command: `uv tool install runpod==2.4.1` (or `pip install runpod==2.4.1`),
-   then sign in with `rp login`.
+   then sign in with `rp login`. In PowerShell `rp` is a built-in alias for
+   `Remove-ItemProperty`, so type `runpod` instead: the same command under its other name.
 2. In the Runpod console, create a secret named `hf_token` holding a Hugging Face token whose
    account has accepted the FLUX.1-dev licence. Runpod uses it to stage the weights before a
    Worker starts; our code never downloads.
@@ -55,7 +56,7 @@ RUNPOD_RUNTIME_TAG=runpod-sdk-runtime-v0.2.2 rp flash deploy --python-version 3.
 ```
 
 In PowerShell, set the tag first: `$env:RUNPOD_RUNTIME_TAG = "runpod-sdk-runtime-v0.2.2"`, then
-`rp flash deploy --python-version 3.12`. Pick a newer tag only on purpose: they are listed on
+`runpod flash deploy --python-version 3.12`. Pick a newer tag only on purpose: they are listed on
 Docker Hub as `runpod/queue-gpu:py3.12-<tag>`.
 
 After a deploy, read the Endpoint back in the console and check the settings the decorator cannot
