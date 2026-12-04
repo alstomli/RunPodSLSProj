@@ -5,6 +5,7 @@ const record = {
   cwd: process.cwd(),
   runtimeTag: process.env.RUNPOD_RUNTIME_TAG,
   apiKey: process.env.RUNPOD_API_KEY,
+  runpodUrlOverride: process.env.DEPLOY_ENDPOINT_RUNPOD_URL,
 };
 fs.appendFileSync(process.env.FAKE_RP_RECORD, `${JSON.stringify(record)}\n`);
 // A real deploy (no --build-only) changes Runpod's Endpoints; tell the fake Runpod it happened.

@@ -17,7 +17,7 @@ const LIVE = { id: ENDPOINT_ID, name: ENDPOINT_NAME };
 const APP_HOLDING_ONLY_THE_LIVE_ENDPOINT = { name: APP_NAME, environments: [{ name: "default", endpoints: [LIVE] }] };
 
 type Run = { status: number | null; stdout: string; stderr: string; summary: string; rpRuns: RpRun[] };
-type RpRun = { args: string[]; cwd: string; runtimeTag?: string; apiKey?: string };
+type RpRun = { args: string[]; cwd: string; runtimeTag?: string; apiKey?: string; runpodUrlOverride?: string };
 
 let fake: FakeRunpodEndpoints;
 let scratch: string;
@@ -46,6 +46,7 @@ function rpRunFrom(line: string): RpRun {
     cwd: "cwd" in parsed ? String(parsed.cwd) : "",
     runtimeTag: "runtimeTag" in parsed && typeof parsed.runtimeTag === "string" ? parsed.runtimeTag : undefined,
     apiKey: "apiKey" in parsed && typeof parsed.apiKey === "string" ? parsed.apiKey : undefined,
+    runpodUrlOverride: "runpodUrlOverride" in parsed && typeof parsed.runpodUrlOverride === "string" ? parsed.runpodUrlOverride : undefined,
   };
 }
 
@@ -59,7 +60,7 @@ function deployEndpoint(overrides: Record<string, string | undefined> = {}): Pro
     COMMIT_SHA: COMMIT,
     DRY_RUN: "true",
     ALLOW_NEW_ENDPOINT: "false",
-    RUNPOD_API_BASE_URL: fake.url,
+    DEPLOY_ENDPOINT_RUNPOD_URL: fake.url,
     RP_COMMAND: JSON.stringify([process.execPath, fakeRp]),
     FAKE_RP_RECORD: record,
     FAKE_RP_DEPLOYS_TO: fake.url,
@@ -243,6 +244,17 @@ describe("Deploy endpoint (dry run)", () => {
     expect(runs[0].rpRuns[0].args.join(" ")).not.toContain(TEST_DEPLOY_KEY);
     expect(runs[0].stderr).toContain("using key ***");
     for (const run of runs) expect(run.stdout + run.stderr + run.summary).not.toContain(TEST_DEPLOY_KEY);
+  });
+
+  it("keeps its own Runpod address override, DEPLOY_ENDPOINT_RUNPOD_URL, out of rp's environment", async () => {
+    fake.script({ endpoints: [LIVE], app: APP_HOLDING_ONLY_THE_LIVE_ENDPOINT });
+
+    const run = await deployEndpoint();
+
+    expect(run.status, run.stderr).toBe(0);
+    expect(fake.requests.length, "the script's reads went to the override").toBeGreaterThan(0);
+    expect(run.rpRuns).toHaveLength(1);
+    expect(run.rpRuns[0].runpodUrlOverride, "rp would send a real deploy to the override").toBeUndefined();
   });
 
   it("sends Runpod only reads: REST GETs and a GraphQL query, never a mutation", async () => {

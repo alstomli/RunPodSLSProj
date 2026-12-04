@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 const FLASH_DEFAULT_ENVIRONMENT = "default";
+const RUNPOD_URL_OVERRIDE = "DEPLOY_ENDPOINT_RUNPOD_URL";
 const QUERY_FLASH_APP_BY_NAME = `
 query getFlashAppByName($flashAppName: String!) {
     flashAppByName(flashAppName: $flashAppName) {
@@ -78,7 +79,7 @@ function settingsFrom(env) {
     apiKey: env.RUNPOD_API_KEY,
     endpointId: env.RUNPOD_ENDPOINT_ID,
     commit: env.COMMIT_SHA,
-    apiBase: withoutTrailingSlashes(env.RUNPOD_API_BASE_URL || "https://api.runpod.io"),
+    apiBase: withoutTrailingSlashes(env[RUNPOD_URL_OVERRIDE] || "https://api.runpod.io"),
     rpCommand: env.RP_COMMAND ? JSON.parse(env.RP_COMMAND) : ["rp"],
     workerFolder,
     pins: readPins(workerFolder),
@@ -177,10 +178,11 @@ function redact(text, settings) {
 
 function runRp(settings, args) {
   const [command, ...prefix] = settings.rpCommand;
+  const rpEnvironment = Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== RUNPOD_URL_OVERRIDE));
   return new Promise((resolve, reject) => {
     const child = spawn(command, [...prefix, ...args], {
       cwd: settings.workerFolder,
-      env: { ...process.env, RUNPOD_RUNTIME_TAG: settings.pins.RUNPOD_RUNTIME_TAG },
+      env: { ...rpEnvironment, RUNPOD_RUNTIME_TAG: settings.pins.RUNPOD_RUNTIME_TAG },
       stdio: ["ignore", "pipe", "pipe"],
     });
     const passOnWholeLines = () => {
