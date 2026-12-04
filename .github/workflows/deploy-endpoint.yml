@@ -8,7 +8,12 @@ on:
         required: false
         type: string
       dry_run:
-        description: Do every check and build the upload, but leave Runpod unchanged (real deploys aren't supported yet)
+        description: Do every check and build the upload, but leave Runpod unchanged
+        required: false
+        type: boolean
+        default: false
+      allow_new_endpoint:
+        description: Deploy even if the Endpoint's id would change (a deliberate rename); the summary then names the new id to set in the web pod and the repository variable
         required: false
         type: boolean
         default: false
@@ -26,15 +31,6 @@ jobs:
     timeout-minutes: 30
     environment: production
     steps:
-      - name: Refuse a real deploy, which isn't supported yet
-        env:
-          DRY_RUN: ${{ inputs.dry_run }}
-        run: |
-          if [ "$DRY_RUN" != "true" ]; then
-            echo "::error::Deploy endpoint failed: real deploys aren't supported yet; run it again with dry_run on"
-            exit 1
-          fi
-
       - name: Take the given SHA, or the current head of main when none is given, and refuse anything that isn't a full commit SHA
         id: sha
         env:
@@ -71,10 +67,11 @@ jobs:
           set +a
           uv tool install --python "$PYTHON_VERSION" "runpod==$RUNPOD_VERSION"
 
-      - name: Check the deploy would keep the Endpoint, then build the upload
+      - name: Check the deploy would keep the Endpoint, deploy (or only build the upload on a dry run), then check the Endpoint kept its id
         env:
           RUNPOD_API_KEY: ${{ secrets.RUNPOD_DEPLOY_API_KEY }}
           RUNPOD_ENDPOINT_ID: ${{ vars.RUNPOD_ENDPOINT_ID }}
           COMMIT_SHA: ${{ steps.sha.outputs.sha }}
           DRY_RUN: ${{ inputs.dry_run }}
+          ALLOW_NEW_ENDPOINT: ${{ inputs.allow_new_endpoint }}
         run: node web/scripts/deploy-endpoint.mjs
