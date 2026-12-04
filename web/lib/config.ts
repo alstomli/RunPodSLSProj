@@ -24,24 +24,27 @@ const REQUIRED = [
   "SUPABASE_URL",
   "SUPABASE_ANON_KEY",
   "SUPABASE_SERVICE_ROLE_KEY",
-  "RUNPOD_API_KEY",
-  "RUNPOD_ENDPOINT_ID",
 ] as const;
 
+const V1_ENDPOINT = { key: "RUNPOD_API_KEY", id: "RUNPOD_ENDPOINT_ID", base: "RUNPOD_API_BASE" } as const;
+
+const V2_ENDPOINT = { key: "RUNPOD_API_KEY_V2", id: "RUNPOD_ENDPOINT_ID_V2", base: "RUNPOD_API_BASE_V2" } as const;
+
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
-  const missing = REQUIRED.filter((name) => !env[name]?.trim());
+  const endpoint = chosenEndpoint(env);
+  const missing = [...REQUIRED, endpoint.key, endpoint.id].filter((name) => !env[name]?.trim());
   if (missing.length) {
     throw new Error(`Missing environment variable(s): ${missing.join(", ")}`);
   }
-  const value = (name: (typeof REQUIRED)[number]) => env[name]!.trim();
-  const endpointId = value("RUNPOD_ENDPOINT_ID");
+  const value = (name: string) => env[name]!.trim();
+  const endpointId = value(endpoint.id);
   return {
     supabaseUrl: value("SUPABASE_URL"),
     supabaseAnonKey: value("SUPABASE_ANON_KEY"),
     supabaseServiceRoleKey: value("SUPABASE_SERVICE_ROLE_KEY"),
-    runpodApiKey: value("RUNPOD_API_KEY"),
+    runpodApiKey: value(endpoint.key),
     runpodEndpointId: endpointId,
-    runpodApiBase: (env.RUNPOD_API_BASE?.trim() || `https://api.runpod.ai/v2/${endpointId}`).replace(/\/+$/, ""),
+    runpodApiBase: (env[endpoint.base]?.trim() || `https://api.runpod.ai/v2/${endpointId}`).replace(/\/+$/, ""),
     jobFollowerTimer: env.JOB_FOLLOWER?.trim().toLowerCase() !== "off",
     stopSignalsLeftToTheApp: Boolean(env.NEXT_MANUAL_SIG_HANDLE),
     jobLimits: {
@@ -50,6 +53,14 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     },
     metrics: metricsConfig(env),
   };
+}
+
+function chosenEndpoint(env: Record<string, string | undefined>) {
+  const text = env.USE_V2_ENDPOINT?.trim() || "false";
+  if (text !== "true" && text !== "false") {
+    throw new Error(`USE_V2_ENDPOINT must be true or false, not "${text}"`);
+  }
+  return text === "true" ? V2_ENDPOINT : V1_ENDPOINT;
 }
 
 function metricsConfig(env: Record<string, string | undefined>): MetricsConfig | null {
