@@ -1,0 +1,55 @@
+name: Worker
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      run_check: ${{ steps.filter.outputs.run_check }}
+    steps:
+      - name: Find whether anything in the Worker's folder or this workflow changed (if the file list can't be read, run the tests)
+        id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILES_URL: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
+        run: |
+          if ! files=$(gh api --paginate "$FILES_URL" --jq '.[].filename'); then
+            echo "run_check=true" >> "$GITHUB_OUTPUT"
+          elif grep -qE '^(worker/|\.github/workflows/worker\.yml$)' <<< "$files"; then
+            echo "run_check=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run_check=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  check-worker:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.run_check != 'false') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: worker-check-${{ github.ref }}
+      cancel-in-progress: true
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Run the Worker's unit tests with the versions in pins.env
+        run: |
+          set -a
+          . ./pins.env
+          set +a
+          uv run --no-project --python "$PYTHON_VERSION" \
+            --index https://download.pytorch.org/whl/cpu \
+            --with torch --with pillow --with "runpod==$RUNPOD_VERSION" \
+            python -m unittest test_handler
