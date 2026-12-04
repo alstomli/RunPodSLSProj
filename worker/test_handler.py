@@ -4,6 +4,7 @@ See README.md for how to run these and what `.local()` leaves untested.
 """
 
 import base64
+import contextlib
 import io
 import tempfile
 import unittest
@@ -34,7 +35,13 @@ class JobTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def run_job(self, **job_input):
-        return handler.generate_image.local(**job_input)
+        """Run one Job, keeping what it printed (a Worker's log) in self.worker_log."""
+        printed = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(printed):
+                return handler.generate_image.local(**job_input)
+        finally:
+            self.worker_log = printed.getvalue()
 
     def test_prompt_only_uses_defaults(self):
         result = self.run_job(prompt="  a cat ")
@@ -115,6 +122,12 @@ class JobTests(unittest.TestCase):
                 self.assertIn(field, result["error"])
         self.assertEqual(self.pipe.calls, [])
 
+    def test_refused_job_logs_its_reason_but_not_the_prompt(self):
+        result = self.run_job(prompt="a secret garden", width=1000)
+
+        self.assertEqual(result, {"error": "width must be divisible by 16"})
+        self.assertEqual(self.worker_log, "WARN   | Job refused: width must be divisible by 16\n")
+
     def test_queue_function_runs_only_through_runpod(self):
         with self.assertRaisesRegex(TypeError, "runpod queue handle"):
             handler.generate_image(prompt="x")
@@ -123,6 +136,8 @@ class JobTests(unittest.TestCase):
         with mock.patch.object(handler, "pipe", side_effect=RuntimeError("out of memory")):
             with self.assertRaisesRegex(RuntimeError, "out of memory"):
                 self.run_job(prompt="x")
+        # Runpod's runtime logs a raised exception with the Job id and traceback.
+        self.assertEqual(self.worker_log, "")
 
 
 class StartupTests(unittest.TestCase):
