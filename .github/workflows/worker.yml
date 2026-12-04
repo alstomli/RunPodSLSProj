@@ -44,12 +44,14 @@ jobs:
 
       - uses: astral-sh/setup-uv@v6
 
-      - name: Run the Worker's unit tests with the versions in pins.env
+      - name: Install CPU PyTorch from PyTorch's index, then the rest from PyPI (one index for all would also take an outdated certifi from PyTorch's), with the versions in pins.env
         run: |
           set -a
           . ./pins.env
           set +a
-          uv run --no-project --python "$PYTHON_VERSION" \
-            --index https://download.pytorch.org/whl/cpu \
-            --with torch --with pillow --with "runpod==$RUNPOD_VERSION" \
-            python -m unittest test_handler
+          uv venv --python "$PYTHON_VERSION"
+          uv pip install --index-url https://download.pytorch.org/whl/cpu torch
+          uv pip install pillow "runpod==$RUNPOD_VERSION"
+
+      - name: Run the Worker's unit tests
+        run: .venv/bin/python -m unittest test_handler

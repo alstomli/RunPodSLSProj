@@ -35,8 +35,11 @@ uv run --no-project --python "$PYTHON_VERSION" --with torch --with pillow --with
 ```
 
 In PowerShell, read the pins as under Deploying and use `$PYTHON_VERSION` and `$RUNPOD_VERSION`.
-On Windows and macOS this installs CPU PyTorch; on Linux add
-`--index https://download.pytorch.org/whl/cpu` to avoid the much larger CUDA build.
+On Windows and macOS this installs CPU PyTorch. On Linux it would install the much larger CUDA
+build; to avoid that, do as `.github/workflows/worker.yml` does: install CPU `torch` from
+`https://download.pytorch.org/whl/cpu` into a virtual environment first, then the rest from PyPI.
+Passing that index to `uv run` instead fails, because uv then takes `certifi` from it too, and the
+version there is too old for `runpod`.
 
 The `Worker` workflow's `check-worker` job runs this command on every pull request that changes
 this folder or the workflow, and is skipped (which counts as passed) on any other. Make
