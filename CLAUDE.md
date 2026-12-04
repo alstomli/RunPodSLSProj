@@ -14,7 +14,7 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 
 ### Pull requests
 
-Before writing or editing a PR body, read `docs/agents/pull-requests.md` (required sections, breaking changes, screenshots).
+Create every PR with the `/mattpocock-skills:pr` skill: invoke it to write the body before running `gh pr create`, and again before editing a PR body. Also read `docs/agents/pull-requests.md` (breaking changes, screenshots).
 
 ### Web app
 
