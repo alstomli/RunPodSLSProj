@@ -10,6 +10,7 @@ import datetime
 import io
 import ipaddress
 import os
+import socket
 import ssl
 import tempfile
 import threading
@@ -97,6 +98,7 @@ class UploadServer:
     def __init__(self, cert_path, key_path):
         self.requests = []
         self.status = 200
+        self.response = None  # the body to answer with, if not the default
         server = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -108,7 +110,9 @@ class UploadServer:
                         body=self.rfile.read(length),
                     )
                 )
-                body = b'{"Key": "videos/u/v.mp4"}' if server.status < 400 else b'{"error": "no"}'
+                body = server.response or (
+                    b'{"Key": "videos/u/v.mp4"}' if server.status < 400 else b'{"error": "no"}'
+                )
                 self.send_response(server.status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
@@ -148,6 +152,7 @@ class JobTests(unittest.TestCase):
     def setUp(self):
         self.server.requests.clear()
         self.server.status = 200
+        self.server.response = None
         self.use_pipeline(FakePipeline())
 
     def use_pipeline(self, pipe):
@@ -168,12 +173,13 @@ class JobTests(unittest.TestCase):
 
     def run_job(self, **job_input):
         """Run one Job, keeping what it printed (a Worker's log) in self.worker_log."""
-        printed = io.StringIO()
+        printed, errors = io.StringIO(), io.StringIO()
         try:
-            with contextlib.redirect_stdout(printed):
+            with contextlib.redirect_stdout(printed), contextlib.redirect_stderr(errors):
                 return handler.generate_video.local(**job_input)
         finally:
             self.worker_log = printed.getvalue()
+            self.worker_errors = errors.getvalue()
 
     def uploaded_video(self):
         (request,) = self.server.requests
@@ -273,6 +279,64 @@ class JobTests(unittest.TestCase):
         self.assertEqual(
             self.worker_log, "WARN   | Job refused: seed must be between 0 and 4294967295\n"
         )
+
+    def test_a_refused_upload_fails_the_job_saying_so(self):
+        for status in (400, 403, 413, 500):
+            with self.subTest(status=status):
+                self.server.status = status
+                result = self.run_job(**self.job(prompt="a secret garden"))
+                self.assertEqual(
+                    result, {"error": f"Uploading the Video was refused: HTTP {status}"}
+                )
+                self.assertEqual(
+                    self.worker_log,
+                    f"ERROR  | Job failed: Uploading the Video was refused: HTTP {status}\n",
+                )
+
+    def test_storages_reason_for_a_refusal_is_passed_on(self):
+        self.server.status = 400
+        self.server.response = (
+            b'{"statusCode": "413", "error": "Payload too large",'
+            b' "message": "The object exceeded the maximum allowed size"}'
+        )
+        result = self.run_job(**self.job())
+        self.assertEqual(
+            result,
+            {
+                "error": "Uploading the Video was refused: HTTP 400: "
+                "The object exceeded the maximum allowed size"
+            },
+        )
+
+    def test_an_upload_url_that_cannot_be_reached_fails_the_job_saying_so(self):
+        with socket.socket() as unused:
+            unused.bind(("127.0.0.1", 0))
+            port = unused.getsockname()[1]
+        url = f"https://127.0.0.1:{port}/object/upload/sign/videos/u/v.mp4?token=secret-token"
+        result = self.run_job(**self.job(upload_url=url, prompt="a secret garden"))
+
+        self.assertEqual(list(result), ["error"])
+        self.assertTrue(result["error"].startswith("Uploading the Video failed: "), result)
+        self.assertNotIn("secret-token", result["error"])
+        self.assertTrue(self.worker_log.startswith("ERROR  | Job failed: Uploading"))
+        self.assertNotIn("secret", self.worker_log)
+
+    def test_a_pipeline_failure_fails_the_job_without_uploading(self):
+        self.use_pipeline(mock.Mock(side_effect=RuntimeError("CUDA out of memory")))
+        result = self.run_job(**self.job(prompt="a secret garden"))
+
+        self.assertEqual(result, {"error": "Making the Video failed: CUDA out of memory"})
+        self.assertEqual(self.server.requests, [])
+        self.assertEqual(
+            self.worker_log, "ERROR  | Job failed: Making the Video failed: CUDA out of memory\n"
+        )
+        self.assertIn("Traceback", self.worker_errors)
+        self.assertNotIn("secret", self.worker_errors)
+
+    def test_a_successful_job_logs_nothing_about_its_prompt(self):
+        self.run_job(**self.job(prompt="a secret garden"))
+        self.assertNotIn("secret", self.worker_log)
+        self.assertNotIn("garden", self.worker_log)
 
     def test_the_video_keeps_the_source_images_shape_at_about_1280_by_704_pixels(self):
         for source, size in (
