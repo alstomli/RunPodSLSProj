@@ -6,6 +6,9 @@ const record = {
   runtimeTag: process.env.RUNPOD_RUNTIME_TAG,
   apiKey: process.env.RUNPOD_API_KEY,
   runpodUrlOverride: process.env.DEPLOY_ENDPOINT_RUNPOD_URL,
+  huggingFaceUrlOverride: process.env.DEPLOY_ENDPOINT_HUGGING_FACE_URL,
+  hfToken: process.env.HF_ADAPTER_TOKEN,
+  adapterFiles: fs.existsSync("adapters") ? fs.readdirSync("adapters") : [],
 };
 fs.appendFileSync(process.env.FAKE_RP_RECORD, `${JSON.stringify(record)}\n`);
 const isRealDeploy = !record.args.includes("--build-only");

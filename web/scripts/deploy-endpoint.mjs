@@ -1,11 +1,20 @@
 import { spawn } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 const FLASH_DEFAULT_ENVIRONMENT = "default";
 const RUNPOD_URL_OVERRIDE = "DEPLOY_ENDPOINT_RUNPOD_URL";
+const HUGGING_FACE_URL_OVERRIDE = "DEPLOY_ENDPOINT_HUGGING_FACE_URL";
+const ADAPTER_REPO_VARIABLE = "IMAGE_ADAPTER_REPO";
+const ADAPTER_TOKEN_SECRET = "HF_ADAPTER_TOKEN";
+const NOT_FOR_RP = [RUNPOD_URL_OVERRIDE, HUGGING_FACE_URL_OVERRIDE, ADAPTER_REPO_VARIABLE, ADAPTER_TOKEN_SECRET];
+const ADAPTER_DOWNLOAD_TIMEOUT_MS = 15 * 60_000;
+const MOST_REDIRECTS = 5;
 const QUERY_FLASH_APP_BY_NAME = `
 query getFlashAppByName($flashAppName: String!) {
     flashAppByName(flashAppName: $flashAppName) {
@@ -52,6 +61,16 @@ function pythonString(code, name) {
   return match[1];
 }
 
+function readAdapter(code) {
+  const declared = code.match(/^IMAGE_ADAPTER\s*=\s*"([^"]*)"\s*$/m);
+  if (declared?.[1] !== "true") return { on: false, declared: declared !== null };
+  const file = pythonString(code, "ADAPTER_FILE");
+  if (path.basename(file) !== file) throw new DeployError(`worker/handler.py's ADAPTER_FILE ${JSON.stringify(file)} isn't a plain file name`);
+  const sha256 = pythonString(code, "ADAPTER_SHA256");
+  if (!/^[0-9a-f]{64}$/.test(sha256)) throw new DeployError("worker/handler.py's ADAPTER_SHA256 isn't 64 lowercase hex characters");
+  return { on: true, file, sha256 };
+}
+
 function readWorkerCode(workerFolder) {
   const code = fs.readFileSync(path.join(workerFolder, "handler.py"), "utf8");
   const app = code.match(/\bApp\(\s*APP_NAME\s*(?:,\s*env\s*=\s*"([^"]+)"\s*)?\)/);
@@ -63,6 +82,7 @@ function readWorkerCode(workerFolder) {
     appName: pythonString(code, "APP_NAME"),
     environmentName: app[1] ?? FLASH_DEFAULT_ENVIRONMENT,
     endpointName: pythonString(code, "ENDPOINT_NAME"),
+    adapter: readAdapter(code),
   };
 }
 
@@ -80,6 +100,9 @@ function settingsFrom(env) {
     endpointId: env.RUNPOD_ENDPOINT_ID,
     commit: env.COMMIT_SHA,
     apiBase: withoutTrailingSlashes(env[RUNPOD_URL_OVERRIDE] || "https://api.runpod.io"),
+    huggingFaceBase: withoutTrailingSlashes(env[HUGGING_FACE_URL_OVERRIDE] || "https://huggingface.co"),
+    adapterRepo: env[ADAPTER_REPO_VARIABLE] || "",
+    adapterToken: env[ADAPTER_TOKEN_SECRET] || "",
     rpCommand: env.RP_COMMAND ? JSON.parse(env.RP_COMMAND) : ["rp"],
     workerFolder,
     pins: readPins(workerFolder),
@@ -174,12 +197,13 @@ async function refuseEachWayTheDeployReplacesTheEndpoint(settings, refuseUnlessN
 }
 
 function redact(text, settings) {
-  return text.split(settings.apiKey).join("***");
+  const secrets = [settings.apiKey, settings.adapterToken].filter(Boolean);
+  return secrets.reduce((redacted, secret) => redacted.split(secret).join("***"), text);
 }
 
 function runRp(settings, args) {
   const [command, ...prefix] = settings.rpCommand;
-  const rpEnvironment = Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== RUNPOD_URL_OVERRIDE));
+  const rpEnvironment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !NOT_FOR_RP.includes(name)));
   return new Promise((resolve, reject) => {
     const child = spawn(command, [...prefix, ...args], {
       cwd: settings.workerFolder,
@@ -213,7 +237,96 @@ function runRp(settings, args) {
   });
 }
 
-function summary(settings, { deployedId, allowed }) {
+async function sha256Of(file) {
+  const hash = crypto.createHash("sha256");
+  await pipeline(fs.createReadStream(file), hash);
+  return hash.digest("hex");
+}
+
+// Follows redirects by hand so the token goes only to the Hugging Face address itself: a
+// resolve URL redirects to a signed CDN URL, which needs no token and must not receive it.
+async function openAdapterDownload(settings, url, signal) {
+  const tokenOrigin = new URL(settings.huggingFaceBase).origin;
+  let next = new URL(url);
+  for (let hop = 0; hop <= MOST_REDIRECTS; hop += 1) {
+    const headers = next.origin === tokenOrigin ? { Authorization: `Bearer ${settings.adapterToken}` } : {};
+    const response = await fetch(next, { headers, redirect: "manual", signal });
+    const location = response.headers.get("location");
+    if (response.status < 300 || response.status >= 400 || !location) return response;
+    await response.body?.cancel();
+    next = new URL(location, next);
+  }
+  throw new DeployError(`Hugging Face redirected the adapter file's download more than ${MOST_REDIRECTS} times`);
+}
+
+async function fetchAdapter(settings, target) {
+  const { file, sha256 } = settings.adapter;
+  const url = `${settings.huggingFaceBase}/${settings.adapterRepo}/resolve/main/${encodeURIComponent(file)}`;
+  const label = `the adapter file ${file} from the Hugging Face repository ${settings.adapterRepo}`;
+  const partial = `${target}.partial`;
+  const hash = crypto.createHash("sha256");
+  try {
+    const signal = AbortSignal.timeout(ADAPTER_DOWNLOAD_TIMEOUT_MS);
+    const response = await openAdapterDownload(settings, url, signal);
+    if (!response.ok || !response.body) {
+      await response.body?.cancel();
+      throw new DeployError(`Hugging Face answered ${response.status} to the download of ${label}`);
+    }
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    const hashing = new Transform({
+      transform(chunk, _encoding, done) {
+        hash.update(chunk);
+        done(null, chunk);
+      },
+    });
+    await pipeline(Readable.fromWeb(response.body), hashing, fs.createWriteStream(partial), { signal });
+  } catch (error) {
+    fs.rmSync(partial, { force: true });
+    if (error instanceof DeployError) throw error;
+    throw new DeployError(`couldn't download ${label}: ${messageOf(error)}`);
+  }
+  const got = hash.digest("hex");
+  if (got !== sha256) {
+    fs.rmSync(partial, { force: true });
+    throw new DeployError(
+      `the download of ${label} has SHA-256 ${got}, not ADAPTER_SHA256 ${sha256} in worker/handler.py; upload the right file to the repository, or pin its SHA-256`,
+    );
+  }
+  fs.renameSync(partial, target);
+}
+
+async function putAdapterInPlace(settings) {
+  const { adapter } = settings;
+  if (!adapter.on) return { included: false };
+  const target = path.join(settings.workerFolder, "adapters", adapter.file);
+  if (fs.existsSync(target) && (await sha256Of(target)) === adapter.sha256) return { included: true, fetched: false };
+  const missing = [
+    settings.adapterRepo ? null : `the repository variable ${ADAPTER_REPO_VARIABLE}`,
+    settings.adapterToken ? null : `the production environment's secret ${ADAPTER_TOKEN_SECRET}`,
+  ].filter(Boolean);
+  if (missing.length) {
+    throw new DeployError(
+      `IMAGE_ADAPTER is true in worker/handler.py and adapters/${adapter.file} isn't in the Worker folder, so the deploy fetches it from Hugging Face; set ${missing.join(" and ")}, as worker/README.md says`,
+    );
+  }
+  if (!/^[\w.-]+\/[\w.-]+$/.test(settings.adapterRepo)) {
+    throw new DeployError(`${ADAPTER_REPO_VARIABLE} must be a Hugging Face repository id such as owner/name, not ${JSON.stringify(settings.adapterRepo)}`);
+  }
+  log(`Fetching the adapter file ${adapter.file} from the Hugging Face repository ${settings.adapterRepo}`);
+  await fetchAdapter(settings, target);
+  return { included: true, fetched: true };
+}
+
+function adapterRow(settings, adapter) {
+  if (adapter.included) {
+    const where = adapter.fetched ? `fetched from \`${settings.adapterRepo}\`` : "already in the Worker folder";
+    return `| Paper-cut adapter | included: \`${settings.adapter.file}\`, ${where} |`;
+  }
+  const why = settings.adapter.declared ? "`IMAGE_ADAPTER` is not `true`" : "the code declares no `IMAGE_ADAPTER`";
+  return `| Paper-cut adapter | not included: ${why} |`;
+}
+
+function summary(settings, { deployedId, allowed, adapter }) {
   const lines = [
     `## Deploy endpoint: ${settings.dryRun ? "dry run" : "real deploy"}`,
     "",
@@ -224,6 +337,7 @@ function summary(settings, { deployedId, allowed }) {
     `| Runtime container image tag | \`${settings.pins.RUNPOD_RUNTIME_TAG}\` |`,
     `| \`runpod\` version | \`${settings.pins.RUNPOD_VERSION}\` |`,
     `| Worker's Python | \`${settings.pins.PYTHON_VERSION}\` |`,
+    adapterRow(settings, adapter),
     "",
   ];
   if (settings.dryRun) {
@@ -252,6 +366,7 @@ async function idOfTheOneEndpointNamedInTheCodeAfterDeploy(settings) {
 }
 
 async function deployEndpoint(settings) {
+  const adapter = await putAdapterInPlace(settings);
   const allowed = [];
   await refuseEachWayTheDeployReplacesTheEndpoint(settings, (reason) => {
     if (!settings.allowNewEndpoint) throw new DeployError(reason);
@@ -264,7 +379,7 @@ async function deployEndpoint(settings) {
     throw new DeployError(`rp ${flashDeploy.join(" ")} exited with status ${status}; its output is above`);
   }
   const deployedId = settings.dryRun ? settings.endpointId : await idOfTheOneEndpointNamedInTheCodeAfterDeploy(settings);
-  return summary(settings, { deployedId, allowed });
+  return summary(settings, { deployedId, allowed, adapter });
 }
 
 try {
@@ -273,6 +388,7 @@ try {
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, text);
 } catch (error) {
   if (!(error instanceof DeployError)) throw error;
-  log(`Deploy endpoint failed: ${error.message}`);
+  const secrets = { apiKey: process.env.RUNPOD_API_KEY, adapterToken: process.env[ADAPTER_TOKEN_SECRET] };
+  log(redact(`Deploy endpoint failed: ${error.message}`, secrets));
   process.exitCode = 1;
 }
