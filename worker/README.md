@@ -14,7 +14,10 @@ image; ADR 0009 says why.
   container image and is left out of the upload. `runpod` must not be listed: a deploy copies in
   the `runpod` package of the `rp` command that runs it, so the Worker gets the version in
   `pins.env`, which both ways of deploying install
-- `.runpodignore` an allow-list, so a deploy uploads only `handler.py` and `requirements.txt`
+- `.runpodignore` an allow-list, so a deploy uploads only `handler.py`, `requirements.txt` and
+  the `adapters/` folder
+- `adapters/` the paper-cut adapter's file, when it is in place; git ignores this folder (see
+  [The paper-cut adapter](#the-paper-cut-adapter))
 - `pins.env` the pinned versions as `KEY=value` lines: `RUNPOD_VERSION`, `RUNPOD_RUNTIME_TAG` and
   `PYTHON_VERSION` (the Worker's). CI and the commands below read them from here, so change a pin
   only in this file. The allow-list keeps it out of a deploy's upload
@@ -51,6 +54,34 @@ That skips Runpod's runtime, so how a Job's input becomes arguments and how an `
 result fails the Job are checked only against a deployed Endpoint. For the same reason the
 tests cannot send an input that isn't an object: Runpod's runtime decides what reaches the
 function.
+
+## The paper-cut adapter
+
+The Worker can attach a LoRA adapter, trained by the Owner on FLUX.1-dev, that draws flat red
+traditional Chinese paper-cuts (jianzhi). The environment variable `IMAGE_ADAPTER`, declared with
+the Endpoint's other variables in `@app.queue(...)` from the `IMAGE_ADAPTER` line near the top of
+`handler.py`, switches it:
+
+- `true`: at Worker start, after FLUX.1-dev loads, the Worker checks the file's SHA-256 and
+  attaches the adapter with diffusers' `load_lora_weights` at strength 1.0. It is not fused into
+  FLUX.1-dev's weights. It then applies to every Job on that Worker.
+- `false`, unset or any other value: nothing is attached and the file is not needed; the Worker
+  behaves as it did before the adapter existed.
+
+Either way the Worker logs one line at start, `Paper-cut adapter loaded: <file>` or
+`Paper-cut adapter not loaded: IMAGE_ADAPTER is not true`. To switch, edit the `IMAGE_ADAPTER`
+line and deploy; a change in the console is overwritten by the next deploy.
+
+The file is the checkpoint from training step 1,750, `ADAPTER_FILE` in `handler.py`
+(`jianzhi_flux_v1_000001750.safetensors`, 171,969,360 bytes), with its SHA-256 pinned as
+`ADAPTER_SHA256`. It was trained with ostris ai-toolkit and needs `peft`, which is in
+`requirements.txt`. It is not in git, because the repository is public and the adapter was trained
+on unlicensed scans: the Owner keeps it, and a copy is on the training network volume. A deploy
+with the adapter on must have it at `worker/adapters/<ADAPTER_FILE>`, where git ignores it and the
+allow-list uploads it with the code; Workers never download it. If it is missing, or its SHA-256
+is not the pinned one, the Worker stops at start before taking a Job, with a message naming the
+file and what to check, and Runpod starts another, which fails the same way. Fix the file and
+deploy again, or deploy with `IMAGE_ADAPTER` set to `false`.
 
 ## Deploying the Endpoint
 
@@ -183,6 +214,7 @@ The Endpoint's Logs tab has it too:
 - An exception while generating is logged by Runpod as `Captured Handler Exception`, with the
   Job id, the message and the traceback; the Job's `error` holds the same as JSON.
 - FLUX failing to load at Worker start prints a traceback, and the Worker stops before taking a
-  Job; Runpod starts another.
+  Job; Runpod starts another. A missing or wrong paper-cut adapter file does the same, with a
+  message naming the file.
 
 `handler.py` never logs a prompt.
