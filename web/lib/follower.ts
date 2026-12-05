@@ -10,7 +10,7 @@ import {
   type JobTimes,
 } from "./metrics";
 import { NEVER_REACHED_RUNPOD, NEVER_SENT_AFTER_MS, reasonFrom, RESULT_EXPIRED } from "./follow-rules";
-import { deleteExpiredImages, pruneCountedJobs, type RetentionOptions } from "./retention";
+import { deleteExpiredImages, deleteExpiredVideos, pruneCountedJobs, type RetentionOptions } from "./retention";
 import { serviceClient } from "./service-client";
 import { RESULT_EXPIRED_ON_RUNPOD, runpodClient, type Runpod, type RunpodJob, type RunpodStatus } from "./runpod";
 import { errorMessage, field } from "./utils/unknown";
@@ -31,6 +31,7 @@ async function followPendingJobs(options: ProcessOptions): Promise<boolean> {
   const service = serviceClient();
   await failJobsThatNeverReachedRunpod(service, options);
   await deleteExpiredImages(service, options);
+  await deleteExpiredVideos(service, options);
   await pruneCountedJobs(service, options);
 
   const rows = await listUnfinishedJobs(service, options);

@@ -195,9 +195,9 @@ describe("the Owner's dashboard", () => {
     expect(problemsWith(load())).toEqual([]);
   });
 
-  it("has the six panels, with Wait titled Wait", () => {
+  it("has the seven panels, with Wait titled Wait", () => {
     const panels = load().panels ?? [];
-    expect(panels).toHaveLength(6);
+    expect(panels).toHaveLength(7);
     expect(panels.map((panel) => panel.title).some((title) => /\bWait\b/.test(title ?? ""))).toBe(true);
   });
 
@@ -216,6 +216,8 @@ describe("the Owner's dashboard", () => {
         "runpod_calls_failed_total",
         "site_jobs_counted",
         "site_limit",
+        "site_video_limit",
+        "site_videos_counted",
       ].sort(),
     );
   });

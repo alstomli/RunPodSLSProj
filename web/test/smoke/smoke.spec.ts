@@ -78,7 +78,7 @@ test("sign in, generate an Image, watch it finish, download it and delete it", a
   expect((await page.request.get(`${appUrl}/api/images/${imageId}/file`)).status()).toBe(404);
 });
 
-test("make a Video from a finished Image, watch it finish after a reload, play it and download it", async ({ page }) => {
+test("make a Video from a finished Image, watch it finish after a reload, play it, download it and delete it", async ({ page }) => {
   const appUrl = smokeEnv("SMOKE_APP_URL");
   await page.goto(`${appUrl}/sign-in`);
   await page.getByLabel("Email").fill(smokeEnv("SMOKE_USER_EMAIL"));
@@ -128,6 +128,19 @@ test("make a Video from a finished Image, watch it finish after a reload, play i
   const saved = test.info().outputPath(download.suggestedFilename());
   await download.saveAs(saved);
   expect(fs.readFileSync(saved).equals(DEMO_VIDEO), "the fake Video Endpoint's MP4").toBe(true);
+
+  await expect(panel).toContainText("Videos are deleted after 7 days.");
+  const asked: string[] = [];
+  page.once("dialog", (dialog) => {
+    asked.push(dialog.message());
+    void dialog.accept();
+  });
+  await panel.getByRole("button", { name: "Delete" }).click();
+  await expect(panel).toBeHidden();
+  expect(asked).toEqual(["Delete this Video?"]);
+  await page.reload();
+  await expect(item).toHaveCount(1);
+  await expect(page.getByRole("region", { name: "Your Video" })).toBeHidden();
 });
 
 test("an unfinished Job in the Gallery has no Delete button", async ({ page }) => {

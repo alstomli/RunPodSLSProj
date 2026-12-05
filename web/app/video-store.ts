@@ -42,6 +42,11 @@ export async function loadVideos() {
   else if (result.body?.videosOff) update({ loaded: true, videosOn: false });
 }
 
+export function videoDeleted(id: string) {
+  if (state.completed?.id === id) update({ completed: null });
+  if (state.ended?.id === id) update({ ended: null });
+}
+
 export function videoChanged(video: VideoView) {
   if (!isFinished(video.status)) update({ unfinished: video, ended: null });
   else if (video.status === "completed") update({ unfinished: null, completed: video, ended: null });
