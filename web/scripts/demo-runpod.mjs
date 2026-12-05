@@ -1,5 +1,12 @@
+import fs from "node:fs";
 import http from "node:http";
+import path from "node:path";
 import zlib from "node:zlib";
+
+// A one-second 128x72 H.264 MP4 at 24 fps, which the demo Video Worker uploads for every Video. Read from
+// web/, where npm runs dev:local and the smoke test (Playwright loads this file without import.meta).
+export const DEMO_VIDEO = fs.readFileSync(path.resolve("scripts", "demo-video.mp4"));
+const DEMO_VIDEO_FACTS = { width: 128, height: 72, frames: 24, fps: 24 };
 
 const QUEUE_MS = 3000;
 const RUN_MS = 8000;
@@ -63,7 +70,23 @@ export function startDemoRunpod(port = 0) {
     res.end(JSON.stringify(body));
   }
 
-  function statusOf(id) {
+  // Plays the Video Worker: uploads the MP4 to the Job's signed upload URL once, then reports it.
+  async function videoStatusOf(id, job) {
+    job.uploaded ??= fetch(job.input.upload_url, {
+      method: "PUT",
+      headers: { "Content-Type": "video/mp4" },
+      body: DEMO_VIDEO,
+    }).then(
+      (response) => (response.ok ? null : `Storage refused the upload (${response.status}).`),
+      (error) => String(error),
+    );
+    const uploadError = await job.uploaded;
+    if (uploadError) return { id, status: "COMPLETED", output: { error: uploadError } };
+    const { prompt, seed } = job.input;
+    return { id, status: "COMPLETED", output: { ...DEMO_VIDEO_FACTS, seed, prompt, size_bytes: DEMO_VIDEO.length } };
+  }
+
+  async function statusOf(id) {
     const job = jobs.get(id);
     if (job.cancelled) return { id, status: "CANCELLED" };
     const age = Date.now() - job.started - (/cold/i.test(job.input.prompt ?? "") ? COLD_START_MS : 0);
@@ -71,6 +94,7 @@ export function startDemoRunpod(port = 0) {
     if (age < RUN_MS) return { id, status: "IN_PROGRESS" };
     if (/fail/i.test(job.input.prompt ?? "")) return { id, status: "FAILED", error: "The demo Worker was told to fail." };
     if (/error/i.test(job.input.prompt ?? "")) return { id, status: "COMPLETED", output: { error: "The demo Worker returned an error." } };
+    if (job.input.upload_url) return videoStatusOf(id, job);
     const { width = 1024, height = 1024, seed = 0 } = job.input;
     job.png ??= makePng(width, height, seed).toString("base64");
     return { id, status: "COMPLETED", output: { image_base64: job.png, ...job.input } };
@@ -89,7 +113,7 @@ export function startDemoRunpod(port = 0) {
     }
     if ((match = path.match(/^\/(status|cancel)\/([^/]+)$/)) && jobs.has(match[2])) {
       if (match[1] === "cancel" && req.method === "POST") jobs.get(match[2]).cancelled = true;
-      return reply(res, 200, statusOf(match[2]));
+      return reply(res, 200, await statusOf(match[2]));
     }
     reply(res, IGNORE_OTHER_RUNS_JOBS, { error: "job not found" });
   });
