@@ -99,6 +99,17 @@ describe("deleting a Video", () => {
     expect((await serviceSupabase().storage.from("videos").list(user.id)).data ?? []).toEqual([]);
   });
 
+  it("finishes a delete whose file went but whose row stayed, when the User tries again", async () => {
+    const { user, browser, video } = await finishedVideo();
+    const removed = await serviceSupabase().storage.from("videos").remove([`${user.id}/${video.id}.mp4`]);
+    if (removed.error) throw removed.error;
+
+    const response = await browser.request("DELETE", `/api/videos/${video.id}`);
+
+    expect(response.status, "a file that is already gone doesn't block the delete").toBe(204);
+    expect((await browser.get(`/api/videos/${video.id}`)).status).toBe(404);
+  });
+
   it("removes a failed or a cancelled Video too", async () => {
     for (const final of ["FAILED", "CANCELLED"]) {
       const { user, browser } = await signedIn();

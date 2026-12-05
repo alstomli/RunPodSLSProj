@@ -28,9 +28,12 @@ export async function DELETE(request: NextRequest, ctx: RouteContext<"/api/video
   const row = await findOwnVideo(session, id);
   if (!row || !isFinished(row.status)) return notFound();
 
-  if (row.file_path) {
-    const removed = await session.supabase.storage.from(VIDEOS_BUCKET).remove([row.file_path]);
-    if (removed.error || !removed.data?.length) {
+  const filePath = row.file_path;
+  if (filePath) {
+    const files = session.supabase.storage.from(VIDEOS_BUCKET);
+    const removed = await files.remove([filePath]);
+    const alreadyGone = async () => (await files.exists(filePath)).data === false;
+    if (removed.error || (!removed.data?.length && !(await alreadyGone()))) {
       console.error(`Couldn't delete the file of Video ${id}: ${removed.error?.message ?? "nothing was removed"}`);
       return failed();
     }
