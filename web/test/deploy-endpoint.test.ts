@@ -552,6 +552,21 @@ describe("Deploy endpoint with the paper-cut adapter declared on", () => {
     expect(fs.readFileSync(adapterPath())).toEqual(ADAPTER_BYTES);
   });
 
+  it.each(["../x", "owner/..", "owner/../x", ".owner/name", "owner/.name", "own..er/name", "owner/na..me"])(
+    "refuses before any request an IMAGE_ADAPTER_REPO of %s, whose owner or name starts with a dot or holds two",
+    async (repo) => {
+      const run = await deployEndpoint({ IMAGE_ADAPTER_REPO: repo });
+
+      expect(run.status).toBe(1);
+      expect(huggingFace.requests).toEqual([]);
+      expect(fake.requests).toEqual([]);
+      expect(run.rpRuns).toEqual([]);
+      expect(run.stderr).toBe(
+        `Deploy endpoint failed: IMAGE_ADAPTER_REPO must be a Hugging Face repository id such as owner/name, not ${JSON.stringify(repo)}\n`,
+      );
+    },
+  );
+
   describe.each([
     ["a dry run", "true"],
     ["a real deploy", "false"],

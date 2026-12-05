@@ -295,6 +295,12 @@ async function fetchAdapter(settings, target) {
   fs.renameSync(partial, target);
 }
 
+// owner/name, where neither part starts with a dot or holds "..", so the id stays one path in the URL.
+function isRepositoryId(id) {
+  const parts = id.split("/");
+  return parts.length === 2 && parts.every((part) => /^[\w.-]+$/.test(part) && !part.startsWith(".") && !part.includes(".."));
+}
+
 async function putAdapterInPlace(settings) {
   const { adapter } = settings;
   if (!adapter.on) return { included: false };
@@ -309,7 +315,7 @@ async function putAdapterInPlace(settings) {
       `IMAGE_ADAPTER is true in worker/handler.py and adapters/${adapter.file} isn't in the Worker folder, so the deploy fetches it from Hugging Face; set ${missing.join(" and ")}, as worker/README.md says`,
     );
   }
-  if (!/^[\w.-]+\/[\w.-]+$/.test(settings.adapterRepo)) {
+  if (!isRepositoryId(settings.adapterRepo)) {
     throw new DeployError(`${ADAPTER_REPO_VARIABLE} must be a Hugging Face repository id such as owner/name, not ${JSON.stringify(settings.adapterRepo)}`);
   }
   log(`Fetching the adapter file ${adapter.file} from the Hugging Face repository ${settings.adapterRepo}`);
