@@ -26,6 +26,8 @@ function secondsFrom(figure: unknown): number | undefined {
 
 export type JobInput = Required<Settings>;
 
+export type VideoJobInput = { image_base64: string; prompt: string; seed: number; upload_url: string };
+
 export class RunpodError extends Error {
   constructor(
     message: string,
@@ -110,7 +112,7 @@ export function runpodClient(endpoint: RunpodEndpoint | EndpointName, retryDelay
   }
 
   return {
-    async submit(input: JobInput): Promise<string> {
+    async submit(input: JobInput | VideoJobInput): Promise<string> {
       const id = field(await call("run", "POST", "/run", { input }, { safeToRepeat: false }), "id");
       if (typeof id !== "string" || !id) throw new RunpodError("Runpod accepted the Job but sent no Job id");
       return id;
