@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { downloadFileName } from "@/lib/download-name";
 import { isFinished, STATUS_LABELS } from "@/lib/image-view";
 import { videoFileUrl, type VideoView } from "@/lib/video-view";
 import { callApi } from "./call-api";
 import { formatElapsed, useElapsedSeconds } from "./current-job";
-import { loadVideos, useVideos, videoChanged } from "./video-store";
+import { loadVideos, useVideos, videoChanged, videoDeleted } from "./video-store";
 
 const POLL_MS = 2000;
 
@@ -60,18 +60,52 @@ export function YourVideo() {
               {" · "}Seed <span data-testid="video-seed">{completed.seed}</span>
             </span>
           </figcaption>
-          <div>
-            <a
-              className="button"
-              href={videoFileUrl(completed.id, { download: true })}
-              download={downloadFileName(completed.prompt, completed.seed, "video")}
-            >
-              Download
-            </a>
-          </div>
+          <DownloadAndDelete video={completed} />
+          <p className="muted">Videos are deleted after 7 days.</p>
         </figure>
       )}
     </section>
+  );
+}
+
+function DownloadAndDelete({ video }: { video: VideoView }) {
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  async function deleteVideo() {
+    if (!window.confirm("Delete this Video?")) return;
+    setDeleting(true);
+    setDeleteError(null);
+    const result = await callApi(`/api/videos/${video.id}`, {
+      method: "DELETE",
+      error: "Couldn't delete the Video. Try again.",
+      offlineError: "Can't reach the server to delete the Video.",
+    });
+    if (result.ok) return videoDeleted(video.id);
+    setDeleting(false);
+    setDeleteError(result.error);
+  }
+
+  return (
+    <>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <a
+          className="button"
+          href={videoFileUrl(video.id, { download: true })}
+          download={downloadFileName(video.prompt, video.seed, "video")}
+        >
+          Download
+        </a>
+        <button type="button" className="secondary" onClick={deleteVideo} disabled={deleting}>
+          Delete
+        </button>
+      </div>
+      {deleteError && (
+        <p role="alert" className="error">
+          {deleteError}
+        </p>
+      )}
+    </>
   );
 }
 
