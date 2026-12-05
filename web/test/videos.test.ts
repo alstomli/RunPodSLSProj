@@ -445,6 +445,19 @@ describe("replacing the User's Video (ADR 0010)", () => {
     expect((await (await browser.get("/api/videos/current")).json()).ended).toMatchObject({ status: "failed" });
     expect(await filesOf(user)).toEqual([]);
   });
+
+  it("removes the file a failed Video's Worker uploads after the User was shown the failure", async () => {
+    const { user, browser, playTheWorker, step } = await userWithVideo();
+    videoEndpoint.script({ statuses: [status("FAILED", { error: "the Worker lost touch" })] });
+    await step();
+    expect((await (await browser.get("/api/videos/current")).json()).ended).toMatchObject({ status: "failed" });
+
+    expect((await playTheWorker()).ok, "the upload URL still works after the Video is forgotten").toBe(true);
+    expect(await filesOf(user)).toHaveLength(1);
+    await step();
+
+    expect(await filesOf(user), "a User holds no Video file that no Video owns").toEqual([]);
+  });
 });
 
 describe("cancelling a Video", () => {

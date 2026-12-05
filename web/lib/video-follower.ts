@@ -6,6 +6,7 @@ import { UNFINISHED_STATUSES } from "./image-view";
 import { recordJobFinished, recordJobTimes, type FailureReason, type JobTimes } from "./metrics";
 import type { RetentionOptions } from "./retention";
 import { RESULT_EXPIRED_ON_RUNPOD, runpodClient, type Runpod, type RunpodJob, type RunpodStatus } from "./runpod";
+import { COUNTED_VIDEOS_TABLE } from "./limits";
 import { errorMessage, field } from "./utils/unknown";
 import { deleteVideo, videoFilePath, VIDEOS_BUCKET, VIDEOS_TABLE, type VideoRow } from "./videos";
 
@@ -33,6 +34,7 @@ export async function followPendingVideos(service: SupabaseClient, options: Rete
     }
   }
   if (!(await deleteReplacedVideos(service, options))) everyVideoFollowed = false;
+  if (!(await deleteFilesNoVideoOwns(service, options))) everyVideoFollowed = false;
   return everyVideoFollowed;
 }
 
@@ -65,6 +67,43 @@ async function deleteReplacedVideos(service: SupabaseClient, { userId }: Retenti
     if (!(await deleteVideo(service, row, ["completed"]))) everyOneDeleted = false;
   }
   return everyOneDeleted;
+}
+
+const SIGNED_UPLOAD_URL_LIFETIME_MS = 2 * 60 * 60_000;
+
+const LATE_UPLOAD_GRACE_MS = 30 * 60_000;
+
+async function deleteFilesNoVideoOwns(service: SupabaseClient, { userId, now = Date.now() }: RetentionOptions): Promise<boolean> {
+  const uploadsStillPossibleSince = new Date(now - SIGNED_UPLOAD_URL_LIFETIME_MS - LATE_UPLOAD_GRACE_MS).toISOString();
+  let query = service.from(COUNTED_VIDEOS_TABLE).select("video_id, user_id").gt("created_at", uploadsStillPossibleSince);
+  if (userId) query = query.eq("user_id", userId);
+  type Counted = { video_id: string; user_id: string };
+  const { data: recent, error } = await query.overrideTypes<Counted[], { merge: false }>();
+  if (error) {
+    console.error(`Job follower: couldn't list recent Video Jobs: ${error.message}`);
+    return false;
+  }
+  if (recent.length === 0) return true;
+  const { data: owned, error: ownedError } = await service
+    .from(VIDEOS_TABLE)
+    .select("id")
+    .in("id", recent.map((counted) => counted.video_id))
+    .overrideTypes<Pick<VideoRow, "id">[], { merge: false }>();
+  if (ownedError) {
+    console.error(`Job follower: couldn't list recent Videos: ${ownedError.message}`);
+    return false;
+  }
+  const ownedIds = new Set(owned.map((row) => row.id));
+  const unowned = recent
+    .filter((counted) => !ownedIds.has(counted.video_id))
+    .map((counted) => videoFilePath(counted.user_id, counted.video_id));
+  if (unowned.length === 0) return true;
+  const removed = await service.storage.from(VIDEOS_BUCKET).remove(unowned);
+  if (removed.error) {
+    console.error(`Job follower: couldn't delete Video files that no Video owns: ${removed.error.message}`);
+    return false;
+  }
+  return true;
 }
 
 async function listUnfinishedVideos(service: SupabaseClient, { userId }: RetentionOptions): Promise<VideoRow[]> {
