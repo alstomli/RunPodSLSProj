@@ -86,6 +86,9 @@ function readWorkerCode(workerFolder) {
   };
 }
 
+// Every secret the script is given, which redact() replaces with *** wherever it prints.
+const secretsIn = (env) => [env.RUNPOD_API_KEY, env[ADAPTER_TOKEN_SECRET]].filter(Boolean);
+
 function settingsFrom(env) {
   const workerFolder = path.resolve(env.WORKER_FOLDER || REPO_WORKER_FOLDER);
   const missing = ["RUNPOD_API_KEY", "RUNPOD_ENDPOINT_ID", "COMMIT_SHA"].filter((name) => !env[name]);
@@ -103,6 +106,7 @@ function settingsFrom(env) {
     huggingFaceBase: withoutTrailingSlashes(env[HUGGING_FACE_URL_OVERRIDE] || "https://huggingface.co"),
     adapterRepo: env[ADAPTER_REPO_VARIABLE] || "",
     adapterToken: env[ADAPTER_TOKEN_SECRET] || "",
+    secrets: secretsIn(env),
     rpCommand: env.RP_COMMAND ? JSON.parse(env.RP_COMMAND) : ["rp"],
     workerFolder,
     pins: readPins(workerFolder),
@@ -196,8 +200,7 @@ async function refuseEachWayTheDeployReplacesTheEndpoint(settings, refuseUnlessN
   }
 }
 
-function redact(text, settings) {
-  const secrets = [settings.apiKey, settings.adapterToken].filter(Boolean);
+function redact(text, secrets) {
   return secrets.reduce((redacted, secret) => redacted.split(secret).join("***"), text);
 }
 
@@ -216,11 +219,11 @@ function runRp(settings, args) {
         take(chunk) {
           pending += String(chunk);
           const end = pending.lastIndexOf("\n") + 1;
-          process.stderr.write(redact(pending.slice(0, end), settings));
+          process.stderr.write(redact(pending.slice(0, end), settings.secrets));
           pending = pending.slice(end);
         },
         flush() {
-          if (pending) process.stderr.write(`${redact(pending, settings)}\n`);
+          if (pending) process.stderr.write(`${redact(pending, settings.secrets)}\n`);
         },
       };
     };
@@ -397,7 +400,6 @@ try {
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, text);
 } catch (error) {
   if (!(error instanceof DeployError)) throw error;
-  const secrets = { apiKey: process.env.RUNPOD_API_KEY, adapterToken: process.env[ADAPTER_TOKEN_SECRET] };
-  log(redact(`Deploy endpoint failed: ${error.message}`, secrets));
+  log(redact(`Deploy endpoint failed: ${error.message}`, secretsIn(process.env)));
   process.exitCode = 1;
 }
