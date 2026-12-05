@@ -45,14 +45,22 @@ const SITE_LIMIT_WINDOW_MS = 24 * 60 * 60_000;
 const COUNT_TIME_LIMIT_MS = 5000;
 
 export async function jobsCountedAgainstSiteLimit(now = Date.now()): Promise<number> {
+  return countedAgainstSiteLimit(COUNTED_JOBS_TABLE, "Jobs", now);
+}
+
+export async function videosCountedAgainstSiteLimit(now = Date.now()): Promise<number> {
+  return countedAgainstSiteLimit(COUNTED_VIDEOS_TABLE, "Video Jobs", now);
+}
+
+async function countedAgainstSiteLimit(table: string, what: string, now: number): Promise<number> {
   const { count, error } = await serviceClient()
-    .from(COUNTED_JOBS_TABLE)
+    .from(table)
     .select("*", { count: "exact", head: true })
     .eq("refused", false)
     .gt("created_at", new Date(now - SITE_LIMIT_WINDOW_MS).toISOString())
     .abortSignal(AbortSignal.timeout(COUNT_TIME_LIMIT_MS));
   if (error || count === null) {
-    throw new Error(`Couldn't count the Jobs against the Site limit: ${error?.message || "no count came back"}`);
+    throw new Error(`Couldn't count the ${what} against the Site limit: ${error?.message || "no count came back"}`);
   }
   return count;
 }

@@ -6,7 +6,7 @@ import { resourceFromAttributes } from "@opentelemetry/resources";
 import { ExportResultCode } from "@opentelemetry/core";
 import { MeterProvider, PeriodicExportingMetricReader, type PushMetricExporter } from "@opentelemetry/sdk-metrics";
 import { config, ENDPOINT_NAMES, type EndpointName, type MetricsConfig } from "./config";
-import { jobsCountedAgainstSiteLimit, type LimitName } from "./limits";
+import { jobsCountedAgainstSiteLimit, videosCountedAgainstSiteLimit, type LimitName } from "./limits";
 import { errorMessage } from "./utils/unknown";
 
 export const SERVICE_NAME = "runpodslsproj-web";
@@ -86,6 +86,22 @@ export const METRICS = {
     kind: "gauge",
     unit: "",
     description: "Jobs counted against the Site limit in the last 24 hours",
+    namesUser: false,
+    labels: {},
+  },
+  siteVideoLimit: {
+    name: "site.video.limit",
+    kind: "gauge",
+    unit: "",
+    description: "The Site Video limit: the most Video Jobs Runpod may accept in any 24 hours from all Users together",
+    namesUser: false,
+    labels: {},
+  },
+  siteVideosCounted: {
+    name: "site.videos.counted",
+    kind: "gauge",
+    unit: "",
+    description: "Video Jobs counted against the Site Video limit in the last 24 hours",
     namesUser: false,
     labels: {},
   },
@@ -256,6 +272,8 @@ function start(settings: MetricsConfig | null): Running | "off" {
 function readWhenPushed(meter: Meter, state: Running) {
   gauge(meter, state, METRICS.siteLimit, () => config().jobLimits.siteLimit);
   gauge(meter, state, METRICS.siteJobsCounted, () => jobsCountedAgainstSiteLimit());
+  gauge(meter, state, METRICS.siteVideoLimit, () => config().videoLimits.siteLimit);
+  gauge(meter, state, METRICS.siteVideosCounted, () => videosCountedAgainstSiteLimit());
 }
 
 function gauge(meter: Meter, state: Running, { name, unit, description }: MetricDefinition, read: () => number | Promise<number>) {
