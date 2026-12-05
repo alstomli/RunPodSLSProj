@@ -4,6 +4,7 @@ import base64
 import hashlib
 import io
 import os
+import re
 import secrets
 from pathlib import Path
 
@@ -38,6 +39,11 @@ MAX_SEED = 2**32 - 1
 FIELDS = {"prompt", "width", "height", "steps", "guidance", "seed"}
 
 pipe = None
+# True once start_worker has attached the adapter; only then are prompts rewritten.
+adapter_loaded = False
+
+# "jianzhi style", with the "in", "in a" or "in the" that may lead it ("a cat in jianzhi style").
+TRIGGER = re.compile(r"(?:\bin\s+(?:(?:a|an|the)\s+)?)?\bjianzhi\s+style\b", re.IGNORECASE)
 
 
 def _integer(job_input, name, default, low, high):
@@ -81,6 +87,23 @@ def validate(job_input):
     return settings
 
 
+def rewrite_prompt(prompt):
+    """Return the form the adapter was tested with if the prompt says "jianzhi style", else it unchanged.
+
+    Every occurrence of the phrase goes, and the commas and spaces it leaves behind with it. A prompt
+    that was only the phrase becomes a paper-cut with no subject.
+    """
+    if not TRIGGER.search(prompt):
+        return prompt
+    rest = TRIGGER.sub(" ", prompt)
+    rest = re.sub(r"\s+", " ", rest)
+    rest = re.sub(r"\s+([,;.!?])", r"\1", rest)
+    rest = re.sub(r"([,;])(?:\s*[,;])+", r"\1", rest)  # a doubled comma where the phrase sat
+    rest = rest.strip(" ,;:.!?-")  # separators left at either end, which ", plain white..." replaces
+    subject = f" of {rest}" if rest else ""
+    return f"jianzhi style, red Chinese paper-cut{subject}, plain white background"
+
+
 def resolve_snapshot(model_id=MODEL_ID, cache_root=CACHE_ROOT):
     """Find the cached model folder, or raise RuntimeError."""
     model_dir = Path(cache_root) / f"models--{model_id.replace('/', '--')}"
@@ -112,11 +135,11 @@ def load_pipeline():
     return loaded
 
 
-def generate(settings):
+def generate(settings, prompt):
     import torch
 
     image = pipe(
-        settings["prompt"],
+        prompt,
         width=settings["width"],
         height=settings["height"],
         num_inference_steps=settings["steps"],
@@ -162,7 +185,9 @@ def generate_image(**job_input):
         # Runpod logs a returned error only at debug level, so say it here.
         log.warn(f"Job refused: {error}")
         return {"error": str(error)}
-    return {"image_base64": generate(settings), **settings}
+    # Only the pipeline sees the rewritten prompt; the result keeps the User's own words.
+    prompt = rewrite_prompt(settings["prompt"]) if adapter_loaded else settings["prompt"]
+    return {"image_base64": generate(settings, prompt), **settings}
 
 
 def attach_adapter(loaded):
@@ -188,10 +213,12 @@ def attach_adapter(loaded):
 
 @generate_image.init
 def start_worker():
-    global pipe
+    global pipe, adapter_loaded
     pipe = load_pipeline()
+    adapter_loaded = False
     if os.environ.get("IMAGE_ADAPTER") == "true":
         attach_adapter(pipe)
+        adapter_loaded = True
         print(f"Paper-cut adapter loaded: {ADAPTER_FILE}")
     else:
         print("Paper-cut adapter not loaded: IMAGE_ADAPTER is not true")

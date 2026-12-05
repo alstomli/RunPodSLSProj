@@ -83,6 +83,30 @@ is not the pinned one, the Worker stops at start before taking a Job, with a mes
 file and what to check, and Runpod starts another, which fails the same way. Fix the file and
 deploy again, or deploy with `IMAGE_ADAPTER` set to `false`.
 
+### The "jianzhi style" rewrite
+
+The adapter only gives a flat red paper-cut when the prompt reads in the form it was tested with,
+so while it is loaded (the Worker attached it at start; `adapter_loaded` in `handler.py`) the
+Worker rewrites a prompt that contains the phrase "jianzhi style", in any letter case and anywhere
+in the prompt, before the pipeline sees it:
+
+```
+a cat on a sofa, jianzhi style
+-> jianzhi style, red Chinese paper-cut of a cat on a sofa, plain white background
+```
+
+- Every occurrence of the phrase (spaces between its words may be any whitespace, and it must be
+  whole words) is removed, together with a leading "in", "in a", "in an" or "in the" ("a cat in
+  jianzhi style"). The rest is then tidied: runs of spaces become one, a doubled comma where the
+  phrase sat becomes one ("a cat, jianzhi style, on a sofa" gives "a cat, on a sofa"), and
+  commas, semicolons, colons, hyphens and sentence punctuation left at either end are dropped.
+- If nothing is left, because the prompt was only the phrase, the pipeline gets `jianzhi style,
+  red Chinese paper-cut, plain white background`.
+- Other prompts, including ones with "paper-cut", "papercut" or "剪纸", go through exactly as the
+  User wrote them (trimmed). So does every prompt when the adapter is not loaded.
+- Only the pipeline gets the rewritten prompt. The Job's result, and so the stored Image, returns
+  the User's own trimmed prompt, and the Worker never logs a prompt, either one.
+
 ## Deploying the Endpoint
 
 The Owner deploys the Endpoint by starting the `Deploy endpoint` workflow. The manual
