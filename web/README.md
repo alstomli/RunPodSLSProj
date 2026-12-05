@@ -77,8 +77,11 @@ migration and the other database commands are in [`../database/README.md`](../da
 - `--fake-runpod`: a demo Runpod that plays every Job through to a generated PNG (queued for 3 s,
   running until 8 s). A prompt containing `fail` ends failed, `error` ends with a Worker error, and
   `cold` waits 30 s in the queue first, like a Cold start. It also switches Videos on with a second
-  demo Runpod as the Video Endpoint, which uploads `scripts/demo-video.mp4` to each Video's signed
-  upload URL and reports it. Without it, Runpod points at a port where nothing listens and Videos are off.
+  demo Runpod as the Video Endpoint, which plays the Video Worker: it uploads
+  `scripts/demo-video.mp4` (a one-second 128x72 H.264 MP4 at 24 fps) to each Video's signed upload
+  URL once and reports it. `scripts/demo-runpod.mjs` reads that file relative to the working
+  directory, so run it from `web/`, as `npm run dev:local` and the smoke test do (Playwright loads
+  the script without `import.meta`). Without it, Runpod points at a port where nothing listens and Videos are off.
 - `--port <port>`: another port than 3000.
 - `--prod`: the production build (run `npm run build` first).
 

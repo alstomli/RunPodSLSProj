@@ -48,7 +48,6 @@ function inTheLastDay(count: number, now = Date.now()): PastJob[] {
   return Array.from({ length: count }, (_, i) => ({ createdAt: new Date(now - 23 * HOUR + i * 60_000) }));
 }
 
-// Videos made earlier, finished (cancelled) so they don't block a new one; a refused one never reached Runpod.
 async function putPastVideos(user: TestUser, videos: PastJob[]): Promise<string[]> {
   const rows = videos.map(({ createdAt, refused }) => ({
     id: randomUUID(),

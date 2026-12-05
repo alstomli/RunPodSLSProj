@@ -5,8 +5,6 @@ import { FakeRunpod } from "./fake-runpod";
 
 const ID = "00000000-0000-4000-8000-000000000000";
 
-// The test server has a Video Endpoint, so these call the Video routes and the follower in this process,
-// with the configuration read again without one.
 describe("with no Video Endpoint configured", () => {
   let videoEndpoint: FakeRunpod;
 

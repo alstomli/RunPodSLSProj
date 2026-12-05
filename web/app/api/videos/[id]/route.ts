@@ -14,8 +14,6 @@ export async function GET(request: NextRequest, ctx: RouteContext<"/api/videos/[
   return session.respond(NextResponse.json(toVideoView(row)));
 }
 
-// Deletes the User's own finished Video as the User (ADR 0001), file first, then row (ADR 0003), so a failure
-// part-way leaves at most a row without a file, never a file that no row points to.
 export async function DELETE(request: NextRequest, ctx: RouteContext<"/api/videos/[id]">) {
   if (!videosOn()) return videosOff();
   const session = await requestSession(request);

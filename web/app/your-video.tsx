@@ -23,11 +23,11 @@ export function YourVideo() {
     const timer = setTimeout(async () => {
       const result = await callApi<VideoView>(`/api/videos/${unfinished.id}`, { error: "" });
       if (stopped) return;
-      // A server answer that isn't the Video (say it was cancelled and forgotten in another tab) means the
-      // panel is out of date: load it again. With no answer at all, poll again.
+      const panelIsOutOfDate = !result.ok && Boolean(result.body);
+      const pollAgain = () => videoChanged({ ...unfinished });
       if (result.ok) videoChanged(result.body);
-      else if (result.body) void loadVideos();
-      else videoChanged({ ...unfinished });
+      else if (panelIsOutOfDate) void loadVideos();
+      else pollAgain();
     }, POLL_MS);
     return () => {
       stopped = true;
@@ -68,7 +68,7 @@ export function YourVideo() {
               {" · "}Seed <span data-testid="video-seed">{completed.seed}</span>
             </span>
           </figcaption>
-          <DownloadAndDelete video={completed} />
+          <CompletedVideoActions video={completed} />
           <p className="muted">Videos are deleted after 7 days.</p>
         </figure>
       )}
@@ -76,11 +76,11 @@ export function YourVideo() {
   );
 }
 
-function DownloadAndDelete({ video }: { video: VideoView }) {
+function CompletedVideoActions({ video }: { video: VideoView }) {
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  async function deleteVideo() {
+  async function confirmAndDelete() {
     if (!window.confirm("Delete this Video?")) return;
     setDeleting(true);
     setDeleteError(null);
@@ -104,7 +104,7 @@ function DownloadAndDelete({ video }: { video: VideoView }) {
         >
           Download
         </a>
-        <button type="button" className="secondary" onClick={deleteVideo} disabled={deleting}>
+        <button type="button" className="secondary" onClick={confirmAndDelete} disabled={deleting}>
           Delete
         </button>
       </div>
@@ -132,7 +132,6 @@ function VideoStatus({ video }: { video: VideoView }) {
 }
 
 function CancelButton({ videoId }: { videoId: string }) {
-  // After Runpod takes the cancel, the panel's polling sees the Video cancelled once the follower has.
   const [state, setState] = useState<"idle" | "sending" | "sent">("idle");
   const [error, setError] = useState<string | null>(null);
 

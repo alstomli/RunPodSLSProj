@@ -1,4 +1,5 @@
 import type { ImageStatus } from "./image-view";
+import type { LimitName } from "./limits";
 
 export type VideoStatus = ImageStatus;
 
@@ -23,21 +24,19 @@ export type VideoView = {
   elapsedSeconds: number;
 };
 
-// How many Videos the User has left in the 24 hours, and which Video limit (if any) stops them until retryAt.
 export type VideoAllowance = {
   userLimit: number;
   left: number;
-  limit: "user" | "site" | null;
+  limit: LimitName | null;
   retryAt: string | null;
 };
 
-export function videoRefusalMessage(limit: "user" | "site", { userLimit }: { userLimit: number }) {
+export function videoRefusalMessage(limit: LimitName, { userLimit }: { userLimit: number }) {
   return limit === "site"
     ? "The site has reached its limit of Videos for now."
     : `You've reached the User Video limit of ${userLimit} Videos in 24 hours.`;
 }
 
-// `ended` is a new Video that failed or was cancelled, sent once: the server forgets it after this response.
 export type CurrentVideos = {
   unfinished: VideoView | null;
   completed: VideoView | null;

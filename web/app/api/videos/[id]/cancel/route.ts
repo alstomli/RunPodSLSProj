@@ -5,8 +5,6 @@ import { notSignedIn, requestSession } from "@/lib/session";
 import { errorMessage } from "@/lib/utils/unknown";
 import { findOwnVideo, toVideoView, videosOff, videosOn } from "@/lib/videos";
 
-// Asks Runpod to cancel the User's unfinished Video. As for Images, the follower then sees Runpod's CANCELLED
-// and marks the Video cancelled (ADR 0003); the User keeps the Video they had before (ADR 0010).
 export async function POST(request: NextRequest, ctx: RouteContext<"/api/videos/[id]/cancel">) {
   if (!videosOn()) return videosOff();
   const session = await requestSession(request);

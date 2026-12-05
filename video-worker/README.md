@@ -41,13 +41,18 @@ sides rounded down to multiples of 32 (the VAE's 16× spatial compression times 
 transformer's 2×2 patches), the rule in Diffusers' Wan image-to-video example: 1280×704 and
 704×1280 stay as they are, a square becomes 928×928, 16:9 becomes 1248×704. The Source Image is
 resized to that size and becomes the first frame. Every Video is 121 frames at 24 fps (about
-5 s), made with 50 steps and guidance 5.0, the model card's settings, and a fixed negative
-prompt.
+5 s), made with 50 steps and guidance 5.0, the model card's settings, and the negative prompt
+of Diffusers' Wan image-to-video example. The model's repository names the text-to-video
+`WanPipeline`; `WanImageToVideoPipeline` loads the same weights and, with the `expand_timesteps`
+its `model_index.json` sets, takes the Source Image as the first frame. The VAE runs in float32,
+as the model card's example does. `MAX_ASPECT` is 8, where Image Jobs allow up to 6.
 
 The frames are encoded as MP4 with PyAV: H.264 (`libx264`), `yuv420p`, `+faststart` (the index
 first, so browsers can play while loading), constant quality (CRF 18) held to at most about
-15 Mbps by x264's rate buffer, so a Video is at most about 10 MB. The MP4 is PUT to
-`upload_url` with `Content-Type: video/mp4`.
+15 Mbps by x264's rate buffer, so a Video is at most about 10 MB, well under the `videos`
+bucket's 50 MB limit (ADR 0012). The rate buffer holds half a second at that rate: a small
+buffer keeps the burst it allows at the start from pushing a short Video over. The MP4 is PUT
+to `upload_url` with `Content-Type: video/mp4`, with `UPLOAD_TIMEOUT_SECONDS` to send it.
 
 On success the Job returns `{width, height, frames, fps, seed, prompt, size_bytes}` (the prompt
 trimmed) and no file bytes. If making the Video fails, or the upload is refused (Storage's own
@@ -88,7 +93,8 @@ The Owner deploys it by hand; no workflow does (ADR 0011).
 Once per account, in the Runpod console, create a secret named `hf_token` holding a Hugging Face
 token (the Image Endpoint's is the same secret). Runpod uses it to stage the Wan2.2-TI2V-5B
 weights named by `model=` in its model cache before a Worker starts; Workers load them offline
-and never download.
+and never download (`handler.py` sets `HF_HUB_OFFLINE` and `TRANSFORMERS_OFFLINE` before any
+Hugging Face library is imported).
 
 Install the `rp` command at the version in `pins.env`: `uv tool install runpod==<RUNPOD_VERSION>`
 (or `pip install runpod==<RUNPOD_VERSION>`), then sign in with `rp login`. In PowerShell `rp` is
@@ -117,7 +123,7 @@ run it; the Video features stay hidden until the id is set.
 Things that surprise, as for the Image Endpoint:
 
 - The Endpoint's settings live in `@app.queue(...)`: the 48, 80 and 96 GB GPU pools the Image
-  Endpoint uses, at most one Worker and none when idle (`workers=(0, 1)`, `idle_timeout=60`), a
+  Endpoint uses (Wan2.2-TI2V-5B with its text encoder fits in 48 GB), at most one Worker and none when idle (`workers=(0, 1)`, `idle_timeout=60`), a
   10-minute execution timeout after which Runpod fails the Job, and `RUNPOD_INIT_TIMEOUT` of
   900 s to load the model (the decorator has no init timeout setting; leave the Endpoint's own
   unset, or it wins). A change in the console may be overwritten by the next deploy.
@@ -132,7 +138,9 @@ Things that surprise, as for the Image Endpoint:
 The Job's status (the console's Requests tab, or `/status/<job id>`) has the reason in `error`.
 The Endpoint's Logs tab has it too:
 
-- A refused Job logs `Job refused: <reason>` at level `WARN`.
+- A refused Job logs `Job refused: <reason>` at level `WARN` (Runpod itself logs a returned
+  error only at debug level). `handler.py` logs through Runpod's own `RunPodLogger`, which on an
+  Endpoint writes the same levelled JSON lines as the runtime.
 - A Job whose Video couldn't be made or uploaded logs `Job failed: <reason>` at level `ERROR`.
   When making it failed, the traceback follows on the Worker's standard error.
 - A Job still running after 10 minutes is stopped by Runpod.

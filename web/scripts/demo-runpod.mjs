@@ -3,8 +3,6 @@ import http from "node:http";
 import path from "node:path";
 import zlib from "node:zlib";
 
-// A one-second 128x72 H.264 MP4 at 24 fps, which the demo Video Worker uploads for every Video. Read from
-// web/, where npm runs dev:local and the smoke test (Playwright loads this file without import.meta).
 export const DEMO_VIDEO = fs.readFileSync(path.resolve("scripts", "demo-video.mp4"));
 const DEMO_VIDEO_FACTS = { width: 128, height: 72, frames: 24, fps: 24 };
 
@@ -70,7 +68,6 @@ export function startDemoRunpod(port = 0) {
     res.end(JSON.stringify(body));
   }
 
-  // Plays the Video Worker: uploads the MP4 to the Job's signed upload URL once, then reports it.
   async function videoStatusOf(id, job) {
     job.uploaded ??= fetch(job.input.upload_url, {
       method: "PUT",

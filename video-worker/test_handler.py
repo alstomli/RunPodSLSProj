@@ -98,7 +98,7 @@ class UploadServer:
     def __init__(self, cert_path, key_path):
         self.requests = []
         self.status = 200
-        self.response = None  # the body to answer with, if not the default
+        self.response_body = None
         server = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -110,7 +110,7 @@ class UploadServer:
                         body=self.rfile.read(length),
                     )
                 )
-                body = server.response or (
+                body = server.response_body or (
                     b'{"Key": "videos/u/v.mp4"}' if server.status < 400 else b'{"error": "no"}'
                 )
                 self.send_response(server.status)
@@ -142,7 +142,6 @@ class JobTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temp.cleanup)
         cert_path, key_path = self_signed_certificate(temp.name)
-        # Python's default HTTPS context trusts the file OpenSSL's SSL_CERT_FILE names.
         patcher = mock.patch.dict(os.environ, {"SSL_CERT_FILE": str(cert_path)})
         patcher.start()
         cls.addClassCleanup(patcher.stop)
@@ -152,7 +151,7 @@ class JobTests(unittest.TestCase):
     def setUp(self):
         self.server.requests.clear()
         self.server.status = 200
-        self.server.response = None
+        self.server.response_body = None
         self.use_pipeline(FakePipeline())
 
     def use_pipeline(self, pipe):
@@ -239,8 +238,8 @@ class JobTests(unittest.TestCase):
                 None, 1, "", "not base64!",
                 base64.b64encode(b"not an image").decode(),
                 base64.b64encode(jpeg.getvalue()).decode(),
-                png_base64(1024, 64),  # 16 times as wide as tall
-                png_base64(64, 1024),
+                png_base64(64 * 16, 64),
+                png_base64(64, 64 * 16),
             ],
             "upload_url": [
                 None, 1, "", "not a url", "http://localhost/upload", "ftp://localhost/upload",
@@ -266,8 +265,8 @@ class JobTests(unittest.TestCase):
         for overrides in (
             {"seed": 0},
             {"seed": 2**32 - 1},
-            {"image_base64": png_base64(1024, 128)},  # 8 times as wide as tall
-            {"image_base64": png_base64(128, 1024)},
+            {"image_base64": png_base64(128 * 8, 128)},
+            {"image_base64": png_base64(128, 128 * 8)},
         ):
             with self.subTest(overrides=overrides):
                 self.assertNotIn("error", self.run_job(**self.job(**overrides)))
@@ -295,7 +294,7 @@ class JobTests(unittest.TestCase):
 
     def test_storages_reason_for_a_refusal_is_passed_on(self):
         self.server.status = 400
-        self.server.response = (
+        self.server.response_body = (
             b'{"statusCode": "413", "error": "Payload too large",'
             b' "message": "The object exceeded the maximum allowed size"}'
         )
@@ -340,10 +339,10 @@ class JobTests(unittest.TestCase):
 
     def test_the_video_keeps_the_source_images_shape_at_about_1280_by_704_pixels(self):
         for source, size in (
-            ((1280, 704), (1280, 704)),  # Wan2.2's own landscape size
-            ((704, 1280), (704, 1280)),  # and portrait one
+            ((1280, 704), (1280, 704)),
+            ((704, 1280), (704, 1280)),
             ((1024, 1024), (928, 928)),
-            ((1024, 576), (1248, 704)),  # 16:9, each side rounded down to a multiple of 32
+            ((1024, 576), (1248, 704)),
             ((576, 1024), (704, 1248)),
         ):
             with self.subTest(source=source):
@@ -370,8 +369,10 @@ class JobTests(unittest.TestCase):
         seconds = 121 / 24
         bits_per_second = len(self.uploaded_video()) * 8 / seconds
         self.assertLess(bits_per_second, 15_000_000 * 1.1)
-        # Noise this size needs far more than that uncapped, so the cap did the work.
-        self.assertGreater(bits_per_second, 10_000_000)
+        self.assertGreater(
+            bits_per_second, 10_000_000,
+            "noise this size needs far more than the cap uncapped, so the cap did the work",
+        )
 
 
 class StartupTests(unittest.TestCase):
@@ -440,10 +441,12 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual(self.spec.execution_timeout_ms, 600_000)
 
     def test_workers_get_time_to_load_the_model_before_runpod_stops_them(self):
-        # Runpod's default is 420 s, and the decorator has no init timeout setting.
         init_timeout = self.spec.env["RUNPOD_INIT_TIMEOUT"]
         self.assertIsInstance(init_timeout, str)
-        self.assertGreaterEqual(int(init_timeout), 600)
+        self.assertGreaterEqual(
+            int(init_timeout), 600,
+            "Runpod's default of 420 s is too short, and the decorator has no init timeout setting",
+        )
 
     def test_runpod_stages_wan22_with_the_hugging_face_token_secret(self):
         self.assertEqual(self.spec.model.reference, "Wan-AI/Wan2.2-TI2V-5B-Diffusers")

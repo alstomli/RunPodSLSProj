@@ -17,8 +17,6 @@ export async function GET(request: NextRequest, ctx: RouteContext<"/api/videos/[
   const row = await findOwnVideo(session, id);
   if (!row || row.status !== "completed" || !row.file_path) return notFound();
 
-  // Read as the signed-in User, so the Storage policy decides (ADR 0002). Storage answers Range itself,
-  // so seeking never reads the whole file (ADR 0012).
   const { data } = await session.supabase.auth.getSession();
   const token = data.session?.access_token;
   if (!token) return session.respond(notSignedIn());

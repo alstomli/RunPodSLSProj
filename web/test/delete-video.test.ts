@@ -50,7 +50,6 @@ function lastUploadUrl() {
   return String(trustedJson<Record<string, unknown>>(field(run?.body, "input")).upload_url);
 }
 
-// Starts a Video from a new completed Image of the User's.
 async function startVideo(user: TestUser, browser: Browser) {
   const image = await completedImage(user, browser);
   videoEndpoint.script({});
@@ -60,7 +59,6 @@ async function startVideo(user: TestUser, browser: Browser) {
   return { image, video, uploadUrl: lastUploadUrl() };
 }
 
-// Plays the Video Worker: uploads the MP4 and has Runpod report COMPLETED.
 async function finishVideo(user: TestUser, video: VideoView, uploadUrl: string) {
   const put = await fetch(uploadUrl, { method: "PUT", headers: { "Content-Type": "video/mp4" }, body: new Uint8Array(MP4) });
   expect(put.ok).toBe(true);
@@ -116,9 +114,11 @@ describe("deleting a Video", () => {
       const { video } = await startVideo(user, browser);
       videoEndpoint.script({ statuses: [status(final, { error: "it ended" })] });
       await processPendingJobs({ userId: user.id });
-      // Not fetched first: a fetch that shows a failed or cancelled Video already forgets it (ADR 0010).
 
-      expect((await browser.request("DELETE", `/api/videos/${video.id}`)).status, final).toBe(204);
+      expect(
+        (await browser.request("DELETE", `/api/videos/${video.id}`)).status,
+        `${final}, deleted before any fetch has shown it and so forgotten it`,
+      ).toBe(204);
       expect((await browser.get(`/api/videos/${video.id}`)).status, final).toBe(404);
     }
   });
@@ -213,7 +213,6 @@ describe("a User's own Supabase session", () => {
   });
 });
 
-// Deleting the Source Image by hand is in videos.test.ts.
 describe("the Source Image expiring", () => {
   it("keeps the Video when the Image expires, and clears its link", async () => {
     const { user, browser, image, video } = await finishedVideo();

@@ -115,14 +115,10 @@ export function toVideoView(row: VideoRow, now = Date.now()): VideoView {
 
 export const ENDED_STATUSES = ["failed", "cancelled"] as const satisfies readonly VideoStatus[];
 
-// A failed or cancelled Video is shown to its User once (ADR 0010): once a response has carried it in that
-// final state, it is deleted with the service key, so the panel goes back to the User's last good Video.
 export async function forgetIfEnded(row: VideoRow) {
   if (isOneOf(ENDED_STATUSES, row.status)) await deleteVideo(serviceClient(), row, ENDED_STATUSES);
 }
 
-// Deletes a Video's file, then its row while it still has one of the given statuses. Returns false when either
-// step failed; a file that is already gone isn't a failure, so a second delete finishes what the first began.
 export async function deleteVideo(
   service: SupabaseClient,
   row: Pick<VideoRow, "id" | "user_id">,

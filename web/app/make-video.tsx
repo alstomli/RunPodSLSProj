@@ -10,7 +10,6 @@ import { loadVideos, useVideos, videoChanged } from "./video-store";
 
 export const STILL_BEING_MADE = "Your Video is still being made.";
 
-// Make a Video on a finished Image's Gallery card. Shows nothing while Videos are off.
 export function MakeVideo({ image }: { image: ImageView }) {
   const { loaded, videosOn, unfinished, allowance } = useVideos();
   const [open, setOpen] = useState(false);

@@ -1,6 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { UNFINISHED_STATUSES } from "./image-view";
+import type { EndpointName } from "./config";
 import { IMAGES_BUCKET, IMAGES_TABLE } from "./images";
 import { VIDEOS_BUCKET, VIDEOS_TABLE } from "./videos";
 
@@ -9,30 +10,28 @@ export type RetentionOptions = {
   now?: number;
 };
 
-export const IMAGE_RETENTION_MS = 7 * 24 * 60 * 60_000;
+export const RETENTION_MS = 7 * 24 * 60 * 60_000;
 
 const EXPIRED_ROWS_PER_RUN = 100;
 
 const UNFINISHED_STATUS_LIST = `(${UNFINISHED_STATUSES.join(",")})`;
 
-type Kept = { table: string; bucket: string; noun: "Image" | "Video" };
+type ExpiringRowsAndFiles = { table: string; bucket: string; noun: Capitalize<EndpointName> };
 
 export async function deleteExpiredImages(service: SupabaseClient, options: RetentionOptions) {
   await deleteExpired(service, { table: IMAGES_TABLE, bucket: IMAGES_BUCKET, noun: "Image" }, options);
 }
 
-// Videos expire as Images do (ADR 0010).
 export async function deleteExpiredVideos(service: SupabaseClient, options: RetentionOptions) {
   await deleteExpired(service, { table: VIDEOS_TABLE, bucket: VIDEOS_BUCKET, noun: "Video" }, options);
 }
 
-// Deletes finished rows older than 7 days, file first, then row (ADR 0003), and never an unfinished one.
 async function deleteExpired(
   service: SupabaseClient,
-  { table, bucket, noun }: Kept,
+  { table, bucket, noun }: ExpiringRowsAndFiles,
   { userId, now = Date.now() }: RetentionOptions,
 ) {
-  const cutoff = new Date(now - IMAGE_RETENTION_MS).toISOString();
+  const cutoff = new Date(now - RETENTION_MS).toISOString();
   let query = service
     .from(table)
     .select("id, file_path")

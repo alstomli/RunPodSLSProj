@@ -14,7 +14,6 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-# Must be set before any Hugging Face library is imported.
 os.environ["HF_HUB_OFFLINE"] = "1"
 os.environ["TRANSFORMERS_OFFLINE"] = "1"
 
@@ -30,7 +29,6 @@ FPS = 24
 STEPS = 50
 GUIDANCE = 5.0
 MAX_SEED = 2**32 - 1
-# Diffusers' Wan image-to-video example's negative prompt.
 NEGATIVE_PROMPT = (
     "Bright tones, overexposed, static, blurred details, subtitles, style, works, paintings, "
     "images, static, overall gray, worst quality, low quality, JPEG compression residue, ugly, "
@@ -38,19 +36,15 @@ NEGATIVE_PROMPT = (
     "misshapen limbs, fused fingers, still picture, messy background, three legs, many people "
     "in the background, walking backwards"
 )
-# Seconds to send the MP4 (about 10 MB) to the upload URL.
-UPLOAD_TIMEOUT = 300
-# How much longer one side of the Source Image may be than the other. Image Jobs allow up to 6.
+UPLOAD_TIMEOUT_SECONDS = 300
 MAX_ASPECT = 8
 FIELDS = {"image_base64", "prompt", "seed", "upload_url"}
-# About 10 MB for 121 frames at 24 fps, well under the videos bucket's 50 MB limit (ADR 0012).
 MAX_BIT_RATE = 15_000_000
-# The Video's pixel area, and the step both sides are rounded down to: the VAE's 16x spatial
-# compression times the transformer's 2x2 patches.
 MAX_AREA = 1280 * 704
-SIZE_STEP = 32
+VAE_SPATIAL_COMPRESSION = 16
+TRANSFORMER_PATCH_SIDE = 2
+SIZE_STEP = VAE_SPATIAL_COMPRESSION * TRANSFORMER_PATCH_SIDE
 
-# Runpod's own logger: on an Endpoint it writes the same levelled JSON lines as the runtime.
 log = runpod.RunPodLogger()
 
 pipe = None
@@ -80,9 +74,6 @@ def load_pipeline():
     from diffusers import AutoencoderKLWan, WanImageToVideoPipeline
 
     print(f"Loading {MODEL_ID} from {snapshot}")
-    # The model's repository names the text-to-video WanPipeline; the image-to-video one loads
-    # the same weights and, with the expand_timesteps its model_index.json sets, takes the
-    # Source Image as the first frame. The VAE runs in float32, as the model card's example does.
     vae = AutoencoderKLWan.from_pretrained(
         snapshot, subfolder="vae", torch_dtype=torch.float32, local_files_only=True
     )
@@ -115,8 +106,6 @@ def encode_mp4(frames, fps):
             stream = container.add_stream("libx264", rate=fps)
             stream.height, stream.width = frames.shape[1:3]
             stream.pix_fmt = "yuv420p"
-            # Constant quality, but held to MAX_BIT_RATE by x264's rate buffer (VBV). A small
-            # buffer keeps the burst it allows at the start from pushing a short Video over.
             stream.options = {
                 "crf": "18",
                 "preset": "medium",
@@ -146,7 +135,7 @@ def upload(url, video):
         url, data=video, method="PUT", headers={"Content-Type": "video/mp4"}
     )
     try:
-        with urllib.request.urlopen(request, timeout=UPLOAD_TIMEOUT):
+        with urllib.request.urlopen(request, timeout=UPLOAD_TIMEOUT_SECONDS):
             pass
     except urllib.error.HTTPError as error:
         message = f"Uploading the Video was refused: HTTP {error.code}"
@@ -238,14 +227,12 @@ def make_video(settings, width, height):
         )
         return encode_mp4(output.frames[0], FPS)
     except Exception as error:
-        # The result has only the message, so the traceback goes to the Worker's log.
         traceback.print_exc()
         raise JobFailed(f"Making the Video failed: {error}") from None
 
 
 @app.queue(
     name=ENDPOINT_NAME,
-    # The Image Endpoint's pools: Wan2.2-TI2V-5B with its text encoder fits in 48 GB.
     gpu=[
         runpod.GpuGroup.AMPERE_48,
         runpod.GpuGroup.ADA_48_PRO,
@@ -262,7 +249,6 @@ def make_video(settings, width, height):
     model=runpod.Model(MODEL_ID),
     env={
         "HF_TOKEN": runpod.Secret("hf_token"),
-        # Seconds a Worker has to load the model before Runpod stops it; the decorator has no setting.
         "RUNPOD_INIT_TIMEOUT": "900",
     },
 )
@@ -270,7 +256,6 @@ def generate_video(**job_input):
     try:
         settings = validate(job_input)
     except ValueError as error:
-        # Runpod logs a returned error only at debug level, so say it here.
         log.warn(f"Job refused: {error}")
         return {"error": str(error)}
     width, height = video_size(*settings["image"].size)

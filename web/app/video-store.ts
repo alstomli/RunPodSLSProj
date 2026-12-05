@@ -5,9 +5,6 @@ import { isFinished } from "@/lib/image-view";
 import type { CurrentVideos, VideoAllowance, VideoView } from "@/lib/video-view";
 import { callApi } from "./call-api";
 
-// What the Your Video panel and the Gallery's Make a Video buttons share: whether Videos are on, the
-// User's unfinished Video, their completed Video, how a new Video ended if it failed or was cancelled, and
-// how many Videos they have left.
 export type VideoState = {
   loaded: boolean;
   videosOn: boolean;

@@ -54,10 +54,10 @@ export function CurrentJob({ job }: { job: ImageView }) {
   );
 }
 
-type Timed = { status: ImageStatus; elapsedSeconds: number };
+type JobWithElapsedTime = { status: ImageStatus; elapsedSeconds: number };
 
-export function useElapsedSeconds(job: Timed) {
-  const [tick, setTick] = useState<{ job: Timed; seconds: number } | null>(null);
+export function useElapsedSeconds(job: JobWithElapsedTime) {
+  const [tick, setTick] = useState<{ job: JobWithElapsedTime; seconds: number } | null>(null);
 
   useEffect(() => {
     if (isFinished(job.status)) return;
