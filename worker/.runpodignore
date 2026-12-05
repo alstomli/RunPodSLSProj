@@ -1,3 +1,5 @@
 *
 !handler.py
 !requirements.txt
+!adapters/
+!adapters/**

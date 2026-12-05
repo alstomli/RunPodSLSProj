@@ -6,6 +6,7 @@ See README.md for how to run these and what `.local()` leaves untested.
 import base64
 import contextlib
 import io
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -20,6 +21,11 @@ import handler
 class FakePipeline:
     def __init__(self):
         self.calls = []
+        self.adapters = []
+
+    def load_lora_weights(self, path, *, adapter_name, **kwargs):
+        # The real one also takes kwargs; none are expected, so a stray one fails the test.
+        self.adapters.append((path, adapter_name, *kwargs.items()))
 
     def __call__(self, prompt, **kwargs):
         self.calls.append({"prompt": prompt, **kwargs})
@@ -179,12 +185,90 @@ class StartupTests(unittest.TestCase):
             self.resolve()
 
 
+class AdapterStartupTests(unittest.TestCase):
+    """Worker start, with FLUX.1-dev's loading faked and the adapter a small temporary file."""
+
+    CONTENT = b"not really an adapter"
+    CONTENT_SHA256 = "9f75bed0ddc8e46dd6fa4cd1f7440914a262413f6fab9b67bf579f757a693faa"
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        self.adapter = self.folder / handler.ADAPTER_FILE
+        self.pipe = FakePipeline()
+        for patcher in (
+            mock.patch.object(handler, "ADAPTER_DIR", self.folder),
+            mock.patch.object(handler, "ADAPTER_SHA256", self.CONTENT_SHA256),
+            mock.patch.object(handler, "load_pipeline", return_value=self.pipe),
+            mock.patch.object(handler, "pipe", None),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def start(self, image_adapter):
+        """Start a Worker with IMAGE_ADAPTER set to image_adapter (None: unset)."""
+        env = {} if image_adapter is None else {"IMAGE_ADAPTER": image_adapter}
+        printed = io.StringIO()
+        with mock.patch.dict("os.environ", env), contextlib.redirect_stdout(printed):
+            if image_adapter is None:
+                os.environ.pop("IMAGE_ADAPTER", None)
+            try:
+                handler.start_worker()
+            finally:
+                self.worker_log = printed.getvalue()
+        return handler.pipe
+
+    def test_true_attaches_the_adapter_after_flux_loads(self):
+        self.adapter.write_bytes(self.CONTENT)
+        pipe = self.start("true")
+        self.assertIs(pipe, self.pipe)
+        self.assertEqual(self.pipe.adapters, [(str(self.adapter), "jianzhi")])
+        self.assertEqual(
+            self.worker_log,
+            "Paper-cut adapter loaded: jianzhi_flux_v1_000001750.safetensors\n",
+        )
+
+    def test_true_with_the_file_missing_stops_the_worker_saying_what_to_check(self):
+        with self.assertRaises(RuntimeError) as stopped:
+            self.start("true")
+        message = str(stopped.exception)
+        self.assertIn(str(self.adapter), message)
+        self.assertIn("IMAGE_ADAPTER", message)
+        self.assertIn("deploy", message)
+        self.assertEqual(self.pipe.adapters, [])
+
+    def test_true_with_a_different_file_stops_the_worker_saying_what_to_check(self):
+        self.adapter.write_bytes(b"some other adapter")
+        with self.assertRaises(RuntimeError) as stopped:
+            self.start("true")
+        message = str(stopped.exception)
+        self.assertIn(str(self.adapter), message)
+        self.assertIn("SHA-256", message)
+        self.assertIn(self.CONTENT_SHA256, message)
+        self.assertIn("deploy", message)
+        self.assertEqual(self.pipe.adapters, [])
+
+    def test_anything_but_true_attaches_nothing_and_needs_no_file(self):
+        for value in ("false", None, "", "True", "1", "yes"):
+            with self.subTest(IMAGE_ADAPTER=value):
+                pipe = self.start(value)
+                self.assertIs(pipe, self.pipe)
+                self.assertEqual(self.pipe.adapters, [])
+                self.assertEqual(
+                    self.worker_log, "Paper-cut adapter not loaded: IMAGE_ADAPTER is not true\n"
+                )
+
+
 class EndpointTests(unittest.TestCase):
     def test_workers_get_time_to_load_flux_before_runpod_stops_them(self):
         # Runpod's default is 420 s, and the decorator has no init timeout setting.
         init_timeout = handler.generate_image.spec.env["RUNPOD_INIT_TIMEOUT"]
         self.assertIsInstance(init_timeout, str)
         self.assertGreaterEqual(int(init_timeout), 600)
+
+    def test_workers_attach_the_paper_cut_adapter(self):
+        self.assertEqual(handler.generate_image.spec.env["IMAGE_ADAPTER"], "true")
 
 
 if __name__ == "__main__":

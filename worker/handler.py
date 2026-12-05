@@ -1,6 +1,7 @@
 """The Worker: generates Images with FLUX.1-dev for the Endpoint. See README.md."""
 
 import base64
+import hashlib
 import io
 import os
 import secrets
@@ -16,6 +17,16 @@ MODEL_ID = "black-forest-labs/FLUX.1-dev"
 APP_NAME = "flux-image-worker"
 ENDPOINT_NAME = "flux_dev_worker_v2"
 CACHE_ROOT = Path("/runpod-volume/huggingface-cache/hub")
+
+# The paper-cut adapter (a LoRA on FLUX.1-dev). Only "true" attaches it; README.md says more.
+# The Endpoint's IMAGE_ADAPTER is set from the first line. Keep these three plain NAME = "string"
+# lines, for the deploy script to read the way it reads APP_NAME.
+IMAGE_ADAPTER = "true"
+ADAPTER_FILE = "jianzhi_flux_v1_000001750.safetensors"
+ADAPTER_SHA256 = "6eee7dcc8caf1ea007b065d090d6cb2cc3f5d0acdc3c7db8e21376853c303aab"
+ADAPTER_NAME = "jianzhi"
+# Uploaded with the code by a deploy; git ignores it and .runpodignore lets it through.
+ADAPTER_DIR = Path(__file__).resolve().parent / "adapters"
 
 # Runpod's own logger: on an Endpoint it writes the same levelled JSON lines as the runtime.
 log = runpod.RunPodLogger()
@@ -141,6 +152,7 @@ app = runpod.App(APP_NAME)
         "HF_TOKEN": runpod.Secret("hf_token"),
         # Seconds a Worker has to load FLUX before Runpod stops it; the decorator has no setting.
         "RUNPOD_INIT_TIMEOUT": "900",
+        "IMAGE_ADAPTER": IMAGE_ADAPTER,
     },
 )
 def generate_image(**job_input):
@@ -153,7 +165,33 @@ def generate_image(**job_input):
     return {"image_base64": generate(settings), **settings}
 
 
+def attach_adapter(loaded):
+    """Attach the paper-cut adapter at strength 1.0, without fusing it into FLUX.1-dev."""
+    path = ADAPTER_DIR / ADAPTER_FILE
+    if not path.is_file():
+        raise RuntimeError(
+            f"IMAGE_ADAPTER is true but {path} is missing. Check that the deploy uploaded "
+            f"worker/adapters/{ADAPTER_FILE} (see README.md), or deploy with IMAGE_ADAPTER false."
+        )
+    digest = hashlib.sha256()
+    with path.open("rb") as file:
+        for chunk in iter(lambda: file.read(1 << 20), b""):
+            digest.update(chunk)
+    if digest.hexdigest() != ADAPTER_SHA256:
+        raise RuntimeError(
+            f"IMAGE_ADAPTER is true but {path} has SHA-256 {digest.hexdigest()}, not the pinned "
+            f"ADAPTER_SHA256 {ADAPTER_SHA256}. Check that the deploy uploaded the right "
+            "adapter file (see README.md), or deploy with IMAGE_ADAPTER false."
+        )
+    loaded.load_lora_weights(str(path), adapter_name=ADAPTER_NAME)
+
+
 @generate_image.init
 def start_worker():
     global pipe
     pipe = load_pipeline()
+    if os.environ.get("IMAGE_ADAPTER") == "true":
+        attach_adapter(pipe)
+        print(f"Paper-cut adapter loaded: {ADAPTER_FILE}")
+    else:
+        print("Paper-cut adapter not loaded: IMAGE_ADAPTER is not true")
