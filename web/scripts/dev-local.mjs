@@ -39,6 +39,7 @@ const env = {
   RUNPOD_ENDPOINT_ID: "local-dev",
   RUNPOD_API_BASE: fakeRunpod ? (await startDemoRunpod()).url : UNREACHABLE_RUNPOD,
   SITE_LIMIT: process.env.SITE_LIMIT ?? String(LOCAL_SITE_LIMIT),
+  SITE_VIDEO_LIMIT: process.env.SITE_VIDEO_LIMIT ?? String(LOCAL_SITE_LIMIT),
 };
 if (fakeRunpod) {
   env.RUNPOD_VIDEO_API_KEY = "local-dev";

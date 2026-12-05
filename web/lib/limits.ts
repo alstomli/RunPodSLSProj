@@ -63,3 +63,13 @@ export async function publishJobLimits({ userLimit, siteLimit }: JobLimits) {
     .upsert({ singleton: true, user_limit: userLimit, site_limit: siteLimit, updated_at: new Date().toISOString() });
   if (error) throw new Error(`Couldn't publish the Job limits: ${error.message}`);
 }
+
+export const VIDEO_LIMITS_TABLE = "video_limits";
+export const COUNTED_VIDEOS_TABLE = "counted_videos";
+
+export async function publishVideoLimits({ userLimit, siteLimit }: JobLimits) {
+  const { error } = await serviceClient()
+    .from(VIDEO_LIMITS_TABLE)
+    .upsert({ singleton: true, user_limit: userLimit, site_limit: siteLimit, updated_at: new Date().toISOString() });
+  if (error) throw new Error(`Couldn't publish the Video limits: ${error.message}`);
+}

@@ -107,6 +107,7 @@ export default async function setup(project: TestProject) {
     RUNPOD_VIDEO_API_BASE: `http://127.0.0.1:${videoRunpodPort}`,
     JOB_FOLLOWER: "off",
     SITE_LIMIT: String(LOCAL_SITE_LIMIT),
+    SITE_VIDEO_LIMIT: String(LOCAL_SITE_LIMIT),
     OTEL_EXPORTER_OTLP_ENDPOINT: `http://127.0.0.1:${grafanaPort}/otlp`,
     OTEL_EXPORTER_OTLP_HEADERS: `Authorization=${encodeURIComponent(TEST_GRAFANA.authorization)}`,
     METRICS_PUSH_INTERVAL_MS: String(TEST_PUSH_INTERVAL_MS),

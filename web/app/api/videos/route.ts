@@ -1,12 +1,15 @@
 import { randomInt, randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { NextResponse, type NextRequest } from "next/server";
+import { config } from "@/lib/config";
 import { findOwnImage, IMAGES_BUCKET } from "@/lib/images";
+import { recordJobRefused } from "@/lib/metrics";
 import { runpodClient } from "@/lib/runpod";
 import { serviceClient } from "@/lib/service-client";
 import { notSignedIn, requestSession } from "@/lib/session";
 import { MAX_SEED } from "@/lib/settings";
 import { errorMessage, field } from "@/lib/utils/unknown";
+import { videoRefusalMessage } from "@/lib/video-view";
 import {
   storeNewVideo,
   toVideoView,
@@ -46,14 +49,22 @@ export async function POST(request: NextRequest) {
 
   const id = randomUUID();
   const seed = randomInt(0, MAX_SEED + 1);
+  const { videoLimits } = config();
   let check: VideoCheck;
   try {
-    check = await storeNewVideo(session.supabase, { id, sourceImageId: image.id, prompt, seed });
+    check = await storeNewVideo(session.supabase, { id, sourceImageId: image.id, prompt, seed }, videoLimits);
   } catch (error) {
     console.error(`Couldn't store Video ${id}: ${errorMessage(error)}`);
     return couldNotSave();
   }
   if (!check.allowed) {
+    if (check.reason === "limit") {
+      recordJobRefused("video", session.user.id, check.limit);
+      return reply(
+        { error: videoRefusalMessage(check.limit, videoLimits), reason: "limit", limit: check.limit, retryAt: check.retryAt },
+        429,
+      );
+    }
     return check.reason === "unfinished"
       ? reply({ error: "Your Video is still being made. Wait for it to finish.", reason: "unfinished" }, 409)
       : noSuchImage();

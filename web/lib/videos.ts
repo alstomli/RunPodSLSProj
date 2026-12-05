@@ -3,10 +3,11 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
 import { config } from "./config";
 import { isImageId } from "./images";
+import type { JobLimits, LimitName } from "./limits";
 import type { RequestSession } from "./session";
 import { serviceClient } from "./service-client";
 import { isOneOf, trustedJson } from "./utils/unknown";
-import { VIDEOS_OFF, type VideoStatus, type VideoView } from "./video-view";
+import { VIDEOS_OFF, type VideoAllowance, type VideoStatus, type VideoView } from "./video-view";
 
 export const VIDEOS_TABLE = "videos";
 export const VIDEOS_BUCKET = "videos";
@@ -51,17 +52,44 @@ export async function findOwnVideo(session: Pick<RequestSession, "supabase">, id
 
 export type NewVideo = { id: string; sourceImageId: string; prompt: string; seed: number };
 
-export type VideoCheck = { allowed: true; video: VideoRow } | { allowed: false; reason: "source_image" | "unfinished" };
+export type VideoCheck =
+  | { allowed: true; video: VideoRow }
+  | { allowed: false; reason: "source_image" | "unfinished" }
+  | { allowed: false; reason: "limit"; limit: LimitName; retryAt: string };
 
-export async function storeNewVideo(supabase: SupabaseClient, video: NewVideo): Promise<VideoCheck> {
+type StoredVideoCheck =
+  | Exclude<VideoCheck, { reason: "limit" }>
+  | { allowed: false; reason: "limit"; limit: LimitName; retry_at: string };
+
+export async function storeNewVideo(
+  supabase: SupabaseClient,
+  video: NewVideo,
+  { userLimit, siteLimit }: JobLimits,
+): Promise<VideoCheck> {
   const { data, error } = await supabase.rpc("create_pending_video", {
     id: video.id,
     source_image_id: video.sourceImageId,
     prompt: video.prompt,
     seed: video.seed,
+    user_limit: userLimit,
+    site_limit: siteLimit,
   });
   if (error) throw new Error(`Couldn't store the Video: ${error.message}`);
-  return trustedJson<VideoCheck>(data);
+  const result = trustedJson<StoredVideoCheck>(data);
+  if (result.allowed || result.reason !== "limit") return result;
+  return { allowed: false, reason: "limit", limit: result.limit, retryAt: new Date(result.retry_at).toISOString() };
+}
+
+export async function videoAllowance(supabase: SupabaseClient, { userLimit, siteLimit }: JobLimits): Promise<VideoAllowance> {
+  const { data, error } = await supabase.rpc("video_allowance", { user_limit: userLimit, site_limit: siteLimit });
+  if (error) throw new Error(`Couldn't read the Video allowance: ${error.message}`);
+  const result = trustedJson<{ user_limit: number; left: number; limit: LimitName | null; retry_at: string | null }>(data);
+  return {
+    userLimit: result.user_limit,
+    left: result.left,
+    limit: result.limit,
+    retryAt: result.retry_at === null ? null : new Date(result.retry_at).toISOString(),
+  };
 }
 
 export function toVideoView(row: VideoRow, now = Date.now()): VideoView {

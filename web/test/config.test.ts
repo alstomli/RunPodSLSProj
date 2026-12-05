@@ -38,6 +38,12 @@ describe("configuration", () => {
     expect(loadConfig({ ...ENV, USER_LIMIT: " 5 ", SITE_LIMIT: "1000" }).jobLimits).toEqual({ userLimit: 5, siteLimit: 1000 });
   });
 
+  it("limits each User to 3 Videos and the site to 30 Videos in 24 hours unless USER_VIDEO_LIMIT or SITE_VIDEO_LIMIT overrides it", () => {
+    expect(loadConfig(ENV).videoLimits).toEqual({ userLimit: 3, siteLimit: 30 });
+    expect(loadConfig({ ...ENV, USER_VIDEO_LIMIT: " 5 ", SITE_VIDEO_LIMIT: "100" }).videoLimits).toEqual({ userLimit: 5, siteLimit: 100 });
+    expect(loadConfig({ ...ENV, USER_LIMIT: "7" }).videoLimits, "the Image limits are apart").toEqual({ userLimit: 3, siteLimit: 30 });
+  });
+
   it("leaves SIGTERM and SIGINT to the app only when NEXT_MANUAL_SIG_HANDLE is set, as Next decides", () => {
     expect(loadConfig(ENV).stopSignalsLeftToTheApp).toBe(false);
     expect(loadConfig({ ...ENV, NEXT_MANUAL_SIG_HANDLE: "" }).stopSignalsLeftToTheApp).toBe(false);
@@ -86,7 +92,7 @@ describe("configuration", () => {
   });
 
   it("refuses a limit that isn't a positive whole number", () => {
-    for (const name of ["USER_LIMIT", "SITE_LIMIT"]) {
+    for (const name of ["USER_LIMIT", "SITE_LIMIT", "USER_VIDEO_LIMIT", "SITE_VIDEO_LIMIT"]) {
       for (const bad of ["0", "-3", "2.5", "ten", "1e3", "20 Jobs"]) {
         expect(() => loadConfig({ ...ENV, [name]: bad }), `${name}=${bad}`).toThrow(name);
       }

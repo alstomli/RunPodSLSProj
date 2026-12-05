@@ -98,19 +98,23 @@ function VideoStatus({ video }: { video: VideoView }) {
 }
 
 function CancelButton({ videoId }: { videoId: string }) {
-  const [sending, setSending] = useState(false);
+  // After Runpod takes the cancel, the panel's polling sees the Video cancelled once the follower has.
+  const [state, setState] = useState<"idle" | "sending" | "sent">("idle");
   const [error, setError] = useState<string | null>(null);
 
   async function cancel() {
-    setSending(true);
+    setState("sending");
     setError(null);
-    const result = await callApi<VideoView>(`/api/videos/${videoId}/cancel`, {
+    const result = await callApi(`/api/videos/${videoId}/cancel`, {
       method: "POST",
       error: "Couldn't cancel the Video. Try again.",
     });
-    setSending(false);
-    if (result.ok) videoChanged(result.body);
-    else setError(result.error);
+    if (result.ok) {
+      setState("sent");
+      return;
+    }
+    setError(result.error);
+    setState("idle");
   }
 
   return (
@@ -118,10 +122,10 @@ function CancelButton({ videoId }: { videoId: string }) {
       <button
         type="button"
         onClick={cancel}
-        disabled={sending}
+        disabled={state !== "idle"}
         style={{ background: "transparent", color: "var(--foreground)", borderColor: "var(--border)" }}
       >
-        {sending ? "Cancelling…" : "Cancel"}
+        {state === "idle" ? "Cancel" : "Cancelling…"}
       </button>
       {error && (
         <p role="alert" className="error">

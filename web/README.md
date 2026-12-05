@@ -29,6 +29,8 @@ Nothing is baked in at build time, and the browser never talks to Supabase or Ru
 | `RUNPOD_VIDEO_API_BASE` | Optional. Overrides `https://api.runpod.ai/v2/<video endpoint id>` |
 | `USER_LIMIT` | Optional, default `20`. The User limit: the most Jobs one User may have counted in any 24 hours |
 | `SITE_LIMIT` | Optional, default `200`. The Site limit: the most Jobs all Users together may have counted in any 24 hours |
+| `USER_VIDEO_LIMIT` | Optional, default `3`. The User Video limit: the most Videos one User may have counted in any 24 hours, apart from the User limit |
+| `SITE_VIDEO_LIMIT` | Optional, default `30`. The Site Video limit: the most Videos all Users together may have counted in any 24 hours, apart from the Site limit |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Optional. Grafana Cloud's OTLP endpoint, as the stack's OpenTelemetry tile gives it (it ends in `/otlp`; the app adds `/v1/metrics`) |
 | `OTEL_EXPORTER_OTLP_HEADERS` | Optional. The headers that hold the Grafana Cloud credentials, as the same tile gives them (`Authorization=Basic%20<token>`). A secret |
 | `METRICS_PUSH_INTERVAL_MS` | Optional, default `60000`. How often the metrics are pushed, in milliseconds |

@@ -1,15 +1,16 @@
 import "server-only";
 import { config } from "./config";
 import { startJobFollower } from "./follower";
-import { publishJobLimits } from "./limits";
+import { publishJobLimits, publishVideoLimits } from "./limits";
 import { startMetrics, stopMetrics } from "./metrics";
 import { errorMessage } from "./utils/unknown";
 
 export async function startServer() {
   failAtBootIfMisconfigured();
-  const { jobLimits, jobFollowerTimer, stopSignalsLeftToTheApp } = config();
+  const { jobLimits, videoLimits, jobFollowerTimer, stopSignalsLeftToTheApp } = config();
   try {
     await publishJobLimits(jobLimits);
+    await publishVideoLimits(videoLimits);
     startMetrics();
   } catch (error) {
     console.error(`Can't start: ${errorMessage(error)}`);

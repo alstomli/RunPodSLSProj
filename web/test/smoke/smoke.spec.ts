@@ -96,6 +96,7 @@ test("make a Video from a finished Image, watch it finish after a reload, play i
   await expect(form.getByRole("img", { name: IMAGE_PROMPT })).toBeVisible();
   const videoPrompt = form.getByLabel("Video prompt");
   await expect(videoPrompt).toHaveValue(IMAGE_PROMPT);
+  await expect(form.getByTestId("videos-left")).toHaveText("You have 3 Videos left in the 24 hours.");
   await videoPrompt.fill("The boats rock gently!");
   await form.getByRole("button", { name: "Generate Video" }).click();
   await expect(form).toBeHidden();

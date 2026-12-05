@@ -319,7 +319,7 @@ describe("starting a Video", () => {
 describe("the User's current Video", () => {
   it("shows the unfinished Video while it runs and the completed one once it finishes, surviving a reload", async () => {
     const { browser } = await signedIn();
-    expect(await (await browser.get("/api/videos/current")).json()).toEqual({ unfinished: null, completed: null, ended: null });
+    expect(await (await browser.get("/api/videos/current")).json()).toMatchObject({ unfinished: null, completed: null, ended: null });
 
     const { browser: own, video, playTheWorker, step } = await userWithVideo();
     expect(await (await own.get("/api/videos/current")).json()).toMatchObject({
@@ -433,7 +433,7 @@ describe("replacing the User's Video (ADR 0010)", () => {
 
     expect(await view()).toMatchObject({ status: "failed", error: "CUDA out of memory" });
     expect((await browser.get(`/api/videos/${video.id}`)).status).toBe(404);
-    expect(await (await browser.get("/api/videos/current")).json()).toEqual({ unfinished: null, completed: null, ended: null });
+    expect(await (await browser.get("/api/videos/current")).json()).toMatchObject({ unfinished: null, completed: null, ended: null });
   });
 
   it("leaves no file behind when a failed Video's Worker had uploaded one", async () => {
@@ -448,14 +448,13 @@ describe("replacing the User's Video (ADR 0010)", () => {
 });
 
 describe("cancelling a Video", () => {
-  it("cancels the unfinished Video on Runpod, marks it cancelled once, and leaves the old Video untouched", async () => {
+  it("cancels the unfinished Video on Runpod, shows it cancelled once, and leaves the old Video untouched", async () => {
     const { user, browser, image, video: old, step } = await finishedVideo();
     const next = await anotherVideo(browser, image.id);
 
     const response = await browser.post(`/api/videos/${next.video.id}/cancel`, {});
 
-    expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ id: next.video.id, status: "cancelled" });
+    expect(response.status).toBe(202);
     const cancel = videoEndpoint.requests.find((r) => r.path.startsWith("/cancel/"));
     expect(cancel).toMatchObject({ method: "POST", authorization: "Bearer test-video-runpod-key" });
     videoEndpoint.script({ statuses: [status("CANCELLED")] });
@@ -463,6 +462,11 @@ describe("cancelling a Video", () => {
     expect(await (await browser.get("/api/videos/current")).json()).toMatchObject({
       unfinished: null,
       completed: { id: old.id, status: "completed" },
+      ended: { id: next.video.id, status: "cancelled" },
+    });
+    expect(await (await browser.get("/api/videos/current")).json()).toMatchObject({
+      unfinished: null,
+      completed: { id: old.id },
       ended: null,
     });
     expect((await browser.get(`/api/videos/${next.video.id}`)).status).toBe(404);
@@ -471,9 +475,11 @@ describe("cancelling a Video", () => {
   });
 
   it("lets a new Video start once the unfinished one is cancelled", async () => {
-    const { browser, image, video } = await userWithVideo();
+    const { browser, image, video, step } = await userWithVideo();
 
-    expect((await browser.post(`/api/videos/${video.id}/cancel`, {})).status).toBe(200);
+    expect((await browser.post(`/api/videos/${video.id}/cancel`, {})).status).toBe(202);
+    videoEndpoint.script({ statuses: [status("CANCELLED")] });
+    await step();
 
     videoEndpoint.script({});
     expect((await browser.post("/api/videos", { sourceImageId: image.id, prompt: "again" })).status).toBe(201);
@@ -578,6 +584,8 @@ describe("what a User's own session can do", () => {
       source_image_id: image.id,
       prompt: "stolen",
       seed: 1,
+      user_limit: 3,
+      site_limit: 30,
     });
     expect(data).toEqual({ allowed: false, reason: "source_image" });
   });

@@ -9,6 +9,7 @@ export type Config = {
   jobFollowerTimer: boolean;
   stopSignalsLeftToTheApp: boolean;
   jobLimits: JobLimits;
+  videoLimits: JobLimits;
   metrics: MetricsConfig | null;
 };
 
@@ -61,6 +62,10 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     jobLimits: {
       userLimit: positiveWholeNumber(env, "USER_LIMIT", 20),
       siteLimit: positiveWholeNumber(env, "SITE_LIMIT", 200),
+    },
+    videoLimits: {
+      userLimit: positiveWholeNumber(env, "USER_VIDEO_LIMIT", 3),
+      siteLimit: positiveWholeNumber(env, "SITE_VIDEO_LIMIT", 30),
     },
     metrics: metricsConfig(env),
   };
