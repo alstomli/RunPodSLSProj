@@ -19,6 +19,7 @@ os.environ["TRANSFORMERS_OFFLINE"] = "1"
 
 import runpod
 
+MODEL_ID = "Wan-AI/Wan2.2-TI2V-5B-Diffusers"
 APP_NAME = "wan-video-worker"
 ENDPOINT_NAME = "wan22_ti2v_video_worker"
 
@@ -204,7 +205,29 @@ def make_video(settings, width, height):
         raise JobFailed(f"Making the Video failed: {error}") from None
 
 
-@app.queue(name=ENDPOINT_NAME)
+@app.queue(
+    name=ENDPOINT_NAME,
+    # The Image Endpoint's pools: Wan2.2-TI2V-5B with its text encoder fits in 48 GB.
+    gpu=[
+        runpod.GpuGroup.AMPERE_48,
+        runpod.GpuGroup.ADA_48_PRO,
+        runpod.GpuGroup.AMPERE_80,
+        runpod.GpuGroup.BLACKWELL_96,
+        runpod.GpuGroup.ADA_80_PRO,
+    ],
+    workers=(0, 1),
+    idle_timeout=60,
+    execution_timeout_ms=600_000,
+    container_disk_gb=20,
+    flashboot=True,
+    min_cuda_version="12.8",
+    model=runpod.Model(MODEL_ID),
+    env={
+        "HF_TOKEN": runpod.Secret("hf_token"),
+        # Seconds a Worker has to load the model before Runpod stops it; the decorator has no setting.
+        "RUNPOD_INIT_TIMEOUT": "900",
+    },
+)
 def generate_video(**job_input):
     try:
         settings = validate(job_input)

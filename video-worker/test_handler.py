@@ -374,5 +374,35 @@ class JobTests(unittest.TestCase):
         self.assertGreater(bits_per_second, 10_000_000)
 
 
+class EndpointTests(unittest.TestCase):
+    """The Video Endpoint's settings, which a deploy sends to Runpod from the decorator."""
+
+    spec = handler.generate_video.spec
+
+    def test_it_uses_the_image_endpoints_48_80_and_96_gb_gpu_pools(self):
+        self.assertEqual(
+            set(self.spec.gpu),
+            {"AMPERE_48", "ADA_48_PRO", "AMPERE_80", "ADA_80_PRO", "BLACKWELL_96"},
+        )
+
+    def test_it_scales_to_zero_and_runs_at_most_one_worker(self):
+        self.assertEqual(self.spec.workers, (0, 1))
+        self.assertEqual(self.spec.idle_timeout, 60)
+
+    def test_a_job_fails_after_about_10_minutes(self):
+        self.assertEqual(self.spec.execution_timeout_ms, 600_000)
+
+    def test_workers_get_time_to_load_the_model_before_runpod_stops_them(self):
+        # Runpod's default is 420 s, and the decorator has no init timeout setting.
+        init_timeout = self.spec.env["RUNPOD_INIT_TIMEOUT"]
+        self.assertIsInstance(init_timeout, str)
+        self.assertGreaterEqual(int(init_timeout), 600)
+
+    def test_runpod_stages_wan22_with_the_hugging_face_token_secret(self):
+        self.assertEqual(self.spec.model.reference, "Wan-AI/Wan2.2-TI2V-5B-Diffusers")
+        token = self.spec.env["HF_TOKEN"]
+        self.assertEqual((type(token).__name__, token.name), ("Secret", "hf_token"))
+
+
 if __name__ == "__main__":
     unittest.main()
