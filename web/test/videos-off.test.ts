@@ -5,6 +5,11 @@ import { FakeRunpod } from "./fake-runpod";
 
 const ID = "00000000-0000-4000-8000-000000000000";
 
+vi.mock("next/server", async (original) => ({
+  ...(await original<typeof import("next/server")>()),
+  connection: async () => undefined,
+}));
+
 describe("with no Video Endpoint configured", () => {
   let videoEndpoint: FakeRunpod;
 

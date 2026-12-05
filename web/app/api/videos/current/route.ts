@@ -1,4 +1,4 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { connection, NextResponse, type NextRequest } from "next/server";
 import { config } from "@/lib/config";
 import { UNFINISHED_STATUSES } from "@/lib/image-view";
 import { notSignedIn, requestSession } from "@/lib/session";
@@ -22,6 +22,7 @@ function isNewer(row: VideoRow, than: VideoRow) {
 }
 
 export async function GET(request: NextRequest) {
+  await connection();
   if (!videosOn()) return videosOff();
   const session = await requestSession(request);
   if (!session.user) return session.respond(notSignedIn());
