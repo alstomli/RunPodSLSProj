@@ -33,6 +33,10 @@ describe("with no Video Endpoint configured", () => {
       await (await import("@/app/api/videos/current/route")).GET(request("/api/videos/current")),
       await (await import("@/app/api/videos/[id]/route")).GET(request(`/api/videos/${ID}`), params),
       await (await import("@/app/api/videos/[id]/file/route")).GET(request(`/api/videos/${ID}/file`), params),
+      await (await import("@/app/api/videos/[id]/cancel/route")).POST(
+        request(`/api/videos/${ID}/cancel`, { method: "POST", body: "{}" }),
+        params,
+      ),
     ];
 
     for (const answer of answers) {

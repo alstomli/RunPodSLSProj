@@ -106,6 +106,7 @@ test("make a Video from a finished Image, watch it finish after a reload, play i
   await page.reload();
   await expect(status).toContainText(/Sent|In the queue|In progress/);
   await expect(panel.getByTestId("elapsed")).toHaveText(/^\d+:\d\d$/);
+  await expect(panel.getByRole("button", { name: "Cancel" })).toBeVisible();
   await expect(item.getByRole("button", { name: "Make a Video" })).toBeDisabled();
   await expect(item).toContainText("Your Video is still being made.");
 
@@ -113,6 +114,7 @@ test("make a Video from a finished Image, watch it finish after a reload, play i
   const player = panel.locator("video");
   await expect(player).toBeVisible();
   await expect(player).toHaveAttribute("controls", "");
+  await expect(panel.getByRole("button", { name: "Cancel" })).toBeHidden();
   await expect(item.getByRole("button", { name: "Make a Video" })).toBeEnabled();
 
   const seedText = await panel.getByText(/Seed \d+/).textContent();
