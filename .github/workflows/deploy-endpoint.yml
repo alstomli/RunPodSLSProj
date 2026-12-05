@@ -87,8 +87,8 @@ jobs:
         env:
           RUNPOD_API_KEY: ${{ secrets.RUNPOD_DEPLOY_API_KEY }}
           RUNPOD_ENDPOINT_ID: ${{ vars.RUNPOD_ENDPOINT_ID }}
-          IMAGE_ADAPTER_REPO: ${{ vars.IMAGE_ADAPTER_REPO }}
-          HF_ADAPTER_TOKEN: ${{ secrets.HF_ADAPTER_TOKEN }}
+          HF_JIANZHI_ADAPTOR_ID: ${{ vars.HF_JIANZHI_ADAPTOR_ID }}
+          HF_JIANZHI_LORA_TOKEN: ${{ secrets.HF_JIANZHI_LORA_TOKEN }}
           COMMIT_SHA: ${{ steps.sha.outputs.sha }}
           WORKER_FOLDER: deployed-commit/worker
           DRY_RUN: ${{ inputs.dry_run }}

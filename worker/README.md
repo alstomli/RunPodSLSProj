@@ -156,8 +156,8 @@ One-time setup:
      "Upload files" or `hf upload <owner>/<name> <path to the file> <ADAPTER_FILE>`.
   2. Create a fine-grained Hugging Face access token with only "Read access to contents" of that
      one repository. It needs nothing else.
-  3. Set the repository variable `IMAGE_ADAPTER_REPO` to the repository's id, `<owner>/<name>`,
-     and the `production` environment's secret `HF_ADAPTER_TOKEN` to the token.
+  3. Set the repository variable `HF_JIANZHI_ADAPTOR_ID` to the repository's id, `<owner>/<name>`,
+     and the `production` environment's secret `HF_JIANZHI_LORA_TOKEN` to the token.
 
   A run whose code declares `IMAGE_ADAPTER` other than `true`, or doesn't declare it (a commit
   from before the adapter, such as an older one for a rollback), needs neither and fetches
@@ -176,7 +176,7 @@ That script reads
 When `IMAGE_ADAPTER` is `true`, it first puts the adapter file at `adapters/<ADAPTER_FILE>` in
 the Worker folder being deployed, so the upload carries it. A file already there with the pinned
 SHA-256 is used as it is. Otherwise it downloads
-`https://huggingface.co/<IMAGE_ADAPTER_REPO>/resolve/main/<ADAPTER_FILE>` with the token, straight
+`https://huggingface.co/<HF_JIANZHI_ADAPTOR_ID>/resolve/main/<ADAPTER_FILE>` with the token, straight
 to disk (up to 15 minutes), and checks its SHA-256 against `ADAPTER_SHA256`. If the variable or
 the token is missing, the download fails, or the SHA-256 differs, the run stops with one line
 saying what went wrong, before anything is asked of Runpod and before `rp` runs, on a dry run as

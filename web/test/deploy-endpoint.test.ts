@@ -105,8 +105,8 @@ function deployEndpoint(overrides: Record<string, string | undefined> = {}): Pro
     ALLOW_NEW_ENDPOINT: "false",
     DEPLOY_ENDPOINT_RUNPOD_URL: fake.url,
     WORKER_FOLDER: deployedWorker,
-    IMAGE_ADAPTER_REPO: ADAPTER_REPO,
-    HF_ADAPTER_TOKEN: TEST_HF_TOKEN,
+    HF_JIANZHI_ADAPTOR_ID: ADAPTER_REPO,
+    HF_JIANZHI_LORA_TOKEN: TEST_HF_TOKEN,
     DEPLOY_ENDPOINT_HUGGING_FACE_URL: huggingFace.url,
     RP_COMMAND: JSON.stringify([process.execPath, fakeRp]),
     FAKE_RP_RECORD: record,
@@ -533,7 +533,7 @@ describe("Deploy endpoint with the paper-cut adapter declared on", () => {
     fs.mkdirSync(path.dirname(adapterPath()), { recursive: true });
     fs.writeFileSync(adapterPath(), ADAPTER_BYTES);
 
-    const run = await deployEndpoint({ IMAGE_ADAPTER_REPO: undefined, HF_ADAPTER_TOKEN: undefined });
+    const run = await deployEndpoint({ HF_JIANZHI_ADAPTOR_ID: undefined, HF_JIANZHI_LORA_TOKEN: undefined });
 
     expect(run.status, run.stderr).toBe(0);
     expect(huggingFace.requests).toEqual([]);
@@ -556,16 +556,16 @@ describe("Deploy endpoint with the paper-cut adapter declared on", () => {
   });
 
   it.each(["../x", "owner/..", "owner/../x", ".owner/name", "owner/.name", "own..er/name", "owner/na..me"])(
-    "refuses before any request an IMAGE_ADAPTER_REPO of %s, whose owner or name starts with a dot or holds two",
+    "refuses before any request an HF_JIANZHI_ADAPTOR_ID of %s, whose owner or name starts with a dot or holds two",
     async (repo) => {
-      const run = await deployEndpoint({ IMAGE_ADAPTER_REPO: repo });
+      const run = await deployEndpoint({ HF_JIANZHI_ADAPTOR_ID: repo });
 
       expect(run.status).toBe(1);
       expect(huggingFace.requests).toEqual([]);
       expect(fake.requests).toEqual([]);
       expect(run.rpRuns).toEqual([]);
       expect(run.stderr).toBe(
-        `Deploy endpoint failed: IMAGE_ADAPTER_REPO must be a Hugging Face repository id such as owner/name, not ${JSON.stringify(repo)}\n`,
+        `Deploy endpoint failed: HF_JIANZHI_ADAPTOR_ID must be a Hugging Face repository id such as owner/name, not ${JSON.stringify(repo)}\n`,
       );
     },
   );
@@ -622,11 +622,11 @@ describe("Deploy endpoint with the paper-cut adapter declared on", () => {
   });
 
   it.each([
-    [{ IMAGE_ADAPTER_REPO: undefined }, "the repository variable IMAGE_ADAPTER_REPO"],
-    [{ HF_ADAPTER_TOKEN: "" }, "the production environment's secret HF_ADAPTER_TOKEN"],
+    [{ HF_JIANZHI_ADAPTOR_ID: undefined }, "the repository variable HF_JIANZHI_ADAPTOR_ID"],
+    [{ HF_JIANZHI_LORA_TOKEN: "" }, "the production environment's secret HF_JIANZHI_LORA_TOKEN"],
     [
-      { IMAGE_ADAPTER_REPO: "", HF_ADAPTER_TOKEN: undefined },
-      "the repository variable IMAGE_ADAPTER_REPO and the production environment's secret HF_ADAPTER_TOKEN",
+      { HF_JIANZHI_ADAPTOR_ID: "", HF_JIANZHI_LORA_TOKEN: undefined },
+      "the repository variable HF_JIANZHI_ADAPTOR_ID and the production environment's secret HF_JIANZHI_LORA_TOKEN",
     ],
   ])("refuses before any request, saying what to set, when %o is missing", async (overrides, toSet) => {
     const run = await deployEndpoint(overrides);
@@ -663,7 +663,7 @@ describe.each([
     deployedWorker = workerCopy("deployed-commit-without-adapter", { adapter });
     fake.script({ endpoints: [LIVE], app: APP_HOLDING_ONLY_THE_LIVE_ENDPOINT });
 
-    const run = await deployEndpoint({ IMAGE_ADAPTER_REPO: undefined, HF_ADAPTER_TOKEN: undefined });
+    const run = await deployEndpoint({ HF_JIANZHI_ADAPTOR_ID: undefined, HF_JIANZHI_LORA_TOKEN: undefined });
 
     expect(run.status, run.stderr).toBe(0);
     expect(huggingFace.requests).toEqual([]);
