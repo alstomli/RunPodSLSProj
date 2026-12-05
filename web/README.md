@@ -156,6 +156,8 @@ Prometheus or Grafana for development.
 | `job.run` (histogram, seconds) | `job_run_seconds_bucket`, `_sum`, `_count` | `endpoint` |
 | `site.jobs.counted` | `site_jobs_counted` | none |
 | `site.limit` | `site_limit` | none |
+| `site.videos.counted` | `site_videos_counted` | none |
+| `site.video.limit` | `site_video_limit` | none |
 | `runpod.calls.failed` | `runpod_calls_failed_total` | `endpoint`; `call`: `run`, `status`, `cancel`; `status`: the HTTP status Runpod sent (`503`), or `unreachable` |
 | `follower.runs.failed` | `follower_runs_failed_total` | none |
 
@@ -167,6 +169,9 @@ Prometheus or Grafana for development.
   maximum across instances. The count is read from the database with the service key (Jobs Runpod refused left out,
   as when the limit is enforced). If the read fails, or takes longer than 5 seconds (or than the push interval, if
   that is shorter), that push goes out without `site.jobs.counted`; a failed read is logged like a failed push.
+- `site.videos.counted` and `site.video.limit` are the same two gauges for the Video Endpoint: the Video Jobs counted
+  against the Site Video limit in the last 24 hours (`counted_videos`, refused ones left out) and the configured
+  `SITE_VIDEO_LIMIT`. Like every metric but the two counts by User, they name no User.
 - A Job is counted once, when the Job follower marks it finished, by the copy of the app whose update changed the row.
   A Job that Runpod refuses at submit is not a finished Job.
 - A Job turned away by the User limit or the Site limit is counted as refused where the Jobs route answers 429,
