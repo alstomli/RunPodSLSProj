@@ -22,7 +22,7 @@ describe("when the Jobs counted against the Site limit can't be read", () => {
     const { recordJobFinished } = await import("@/lib/metrics");
     const userId = randomUUID();
 
-    recordJobFinished(userId, "completed");
+    recordJobFinished("image", userId, "completed");
 
     await expect.poll(() => grafana.pushes.length, { timeout: 10_000 }).toBeGreaterThanOrEqual(5);
     const lines = logged.mock.calls.map((call) => String(call[0]));

@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { isFinished } from "@/lib/image-view";
-import { findOwnImage, IMAGES_BUCKET, IMAGES_TABLE } from "@/lib/images";
+import { findOwnImage, IMAGES_BUCKET, IMAGES_TABLE, imageFilePath } from "@/lib/images";
 import { notSignedIn, requestSession } from "@/lib/session";
 
 export async function DELETE(request: NextRequest, ctx: RouteContext<"/api/images/[id]">) {
@@ -14,9 +14,13 @@ export async function DELETE(request: NextRequest, ctx: RouteContext<"/api/image
   const row = await findOwnImage(session, id);
   if (!row || !isFinished(row.status)) return notFound();
 
-  if (row.file_path) {
-    const removed = await session.supabase.storage.from(IMAGES_BUCKET).remove([row.file_path]);
-    if (removed.error || !removed.data?.length) {
+  const filePath = row.file_path;
+  const ownFilePath = imageFilePath(session.user.id, row.id);
+  if (filePath) {
+    const files = session.supabase.storage.from(IMAGES_BUCKET);
+    const removed = await files.remove([filePath]);
+    const ownFileAlreadyGone = async () => filePath === ownFilePath && (await files.exists(filePath)).data === false;
+    if (removed.error || (!removed.data?.length && !(await ownFileAlreadyGone()))) {
       console.error(`Couldn't delete the file of Image ${id}: ${removed.error?.message ?? "nothing was removed"}`);
       return failed();
     }

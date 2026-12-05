@@ -5,13 +5,15 @@ import { OTLPMetricExporter } from "@opentelemetry/exporter-metrics-otlp-http";
 import { resourceFromAttributes } from "@opentelemetry/resources";
 import { ExportResultCode } from "@opentelemetry/core";
 import { MeterProvider, PeriodicExportingMetricReader, type PushMetricExporter } from "@opentelemetry/sdk-metrics";
-import { config, type MetricsConfig } from "./config";
-import { jobsCountedAgainstSiteLimit, type LimitName } from "./limits";
+import { config, ENDPOINT_NAMES, type EndpointName, type MetricsConfig } from "./config";
+import { jobsCountedAgainstSiteLimit, videosCountedAgainstSiteLimit, type LimitName } from "./limits";
 import { errorMessage } from "./utils/unknown";
 
 export const SERVICE_NAME = "runpodslsproj-web";
 
 export const USER_ID_LABEL = "user.id";
+
+export const ENDPOINT_LABEL = "endpoint";
 
 const GRAFANA_FREE_PLAN_ACTIVE_SERIES = 10_000;
 
@@ -61,7 +63,7 @@ export const METRICS = {
     unit: "",
     description: "Jobs that completed, failed or were cancelled",
     namesUser: true,
-    labels: { outcome: JOB_OUTCOMES, reason: FAILURE_REASONS },
+    labels: { [ENDPOINT_LABEL]: ENDPOINT_NAMES, outcome: JOB_OUTCOMES, reason: FAILURE_REASONS },
   },
   jobsRefused: {
     name: "jobs.refused",
@@ -69,7 +71,7 @@ export const METRICS = {
     unit: "",
     description: "Jobs turned away by the User limit or the Site limit",
     namesUser: true,
-    labels: { limit: JOB_LIMIT_NAMES },
+    labels: { [ENDPOINT_LABEL]: ENDPOINT_NAMES, limit: JOB_LIMIT_NAMES },
   },
   siteLimit: {
     name: "site.limit",
@@ -87,13 +89,29 @@ export const METRICS = {
     namesUser: false,
     labels: {},
   },
+  siteVideoLimit: {
+    name: "site.video.limit",
+    kind: "gauge",
+    unit: "",
+    description: "The Site Video limit: the most Video Jobs Runpod may accept in any 24 hours from all Users together",
+    namesUser: false,
+    labels: {},
+  },
+  siteVideosCounted: {
+    name: "site.videos.counted",
+    kind: "gauge",
+    unit: "",
+    description: "Video Jobs counted against the Site Video limit in the last 24 hours",
+    namesUser: false,
+    labels: {},
+  },
   jobWait: {
     name: "job.wait",
     kind: "histogram",
     unit: "s",
     description: "Wait of finished Jobs: from Runpod accepting a Job until a Worker starts it",
     namesUser: false,
-    labels: {},
+    labels: { [ENDPOINT_LABEL]: ENDPOINT_NAMES },
   },
   jobRun: {
     name: "job.run",
@@ -101,7 +119,7 @@ export const METRICS = {
     unit: "s",
     description: "Run time of finished Jobs: how long a Worker spent on a Job",
     namesUser: false,
-    labels: {},
+    labels: { [ENDPOINT_LABEL]: ENDPOINT_NAMES },
   },
   runpodCallsFailed: {
     name: "runpod.calls.failed",
@@ -109,7 +127,7 @@ export const METRICS = {
     unit: "",
     description: "Calls to Runpod that ended in an error after their retries",
     namesUser: false,
-    labels: { call: RUNPOD_CALLS, status: RUNPOD_CALL_STATUSES },
+    labels: { [ENDPOINT_LABEL]: ENDPOINT_NAMES, call: RUNPOD_CALLS, status: RUNPOD_CALL_STATUSES },
   },
   followerRunsFailed: {
     name: "follower.runs.failed",
@@ -121,28 +139,31 @@ export const METRICS = {
   },
 } as const satisfies Record<string, MetricDefinition>;
 
-export function recordJobFinished(userId: string, outcome: "failed", reason: FailureReason): void;
-export function recordJobFinished(userId: string, outcome: Exclude<JobOutcome, "failed">): void;
-export function recordJobFinished(userId: string, outcome: JobOutcome, reason?: FailureReason) {
-  record(({ jobsFinished }) => jobsFinished.add(1, { [USER_ID_LABEL]: userId, outcome, ...(reason && { reason }) }));
+export function recordJobFinished(endpoint: EndpointName, userId: string, outcome: "failed", reason: FailureReason): void;
+export function recordJobFinished(endpoint: EndpointName, userId: string, outcome: Exclude<JobOutcome, "failed">): void;
+export function recordJobFinished(endpoint: EndpointName, userId: string, outcome: JobOutcome, reason?: FailureReason) {
+  record(({ jobsFinished }) =>
+    jobsFinished.add(1, { [USER_ID_LABEL]: userId, [ENDPOINT_LABEL]: endpoint, outcome, ...(reason && { reason }) }),
+  );
 }
 
-export function recordJobRefused(userId: string, limit: LimitName) {
-  record(({ jobsRefused }) => jobsRefused.add(1, { [USER_ID_LABEL]: userId, limit }));
+export function recordJobRefused(endpoint: EndpointName, userId: string, limit: LimitName) {
+  record(({ jobsRefused }) => jobsRefused.add(1, { [USER_ID_LABEL]: userId, [ENDPOINT_LABEL]: endpoint, limit }));
 }
 
 export type JobTimes = { waitSeconds?: number; runSeconds?: number };
 
-export function recordJobTimes({ waitSeconds, runSeconds }: JobTimes) {
+export function recordJobTimes(endpoint: EndpointName, { waitSeconds, runSeconds }: JobTimes) {
+  const labels = { [ENDPOINT_LABEL]: endpoint };
   record(({ jobWait, jobRun }) => {
-    if (waitSeconds !== undefined) jobWait.record(waitSeconds);
-    if (runSeconds !== undefined) jobRun.record(runSeconds);
+    if (waitSeconds !== undefined) jobWait.record(waitSeconds, labels);
+    if (runSeconds !== undefined) jobRun.record(runSeconds, labels);
   });
 }
 
-export function recordRunpodCallFailed(call: RunpodCall, httpStatus: number | undefined) {
+export function recordRunpodCallFailed(endpoint: EndpointName, call: RunpodCall, httpStatus: number | undefined) {
   const status = httpStatus === undefined ? RUNPOD_UNREACHABLE : httpStatusLabel(httpStatus);
-  record(({ runpodCallsFailed }) => runpodCallsFailed.add(1, { call, status }));
+  record(({ runpodCallsFailed }) => runpodCallsFailed.add(1, { [ENDPOINT_LABEL]: endpoint, call, status }));
 }
 
 export function recordFollowerRunFailed() {
@@ -251,6 +272,8 @@ function start(settings: MetricsConfig | null): Running | "off" {
 function readWhenPushed(meter: Meter, state: Running) {
   gauge(meter, state, METRICS.siteLimit, () => config().jobLimits.siteLimit);
   gauge(meter, state, METRICS.siteJobsCounted, () => jobsCountedAgainstSiteLimit());
+  gauge(meter, state, METRICS.siteVideoLimit, () => config().videoLimits.siteLimit);
+  gauge(meter, state, METRICS.siteVideosCounted, () => videosCountedAgainstSiteLimit());
 }
 
 function gauge(meter: Meter, state: Running, { name, unit, description }: MetricDefinition, read: () => number | Promise<number>) {

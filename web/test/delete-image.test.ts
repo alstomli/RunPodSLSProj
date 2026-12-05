@@ -132,6 +132,18 @@ describe("deleting an Image", () => {
     await serviceSupabase().storage.from(IMAGES_BUCKET).remove([imageFilePath(b.user.id, bImage.id)]);
   });
 
+  it("finishes a delete whose file went but whose row stayed, when the User tries again", async () => {
+    const { user, browser } = await signedIn();
+    const image = await makeImage(user, browser, "a fox whose file went first");
+    const removed = await serviceSupabase().storage.from(IMAGES_BUCKET).remove([imageFilePath(user.id, image.id)]);
+    if (removed.error) throw removed.error;
+
+    const response = await browser.request("DELETE", `/api/images/${image.id}`);
+
+    expect(response.status, "a file of the User's own that is already gone doesn't block the delete").toBe(204);
+    expect(await galleryIds(browser)).toEqual([]);
+  });
+
   it("is a 404 the second time", async () => {
     const { user, browser } = await signedIn();
     const image = await makeImage(user, browser, "deleted twice");

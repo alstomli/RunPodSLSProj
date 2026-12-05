@@ -21,6 +21,18 @@ describe("Jobs finished, as Grafana Cloud receives them", () => {
     expect(finishedInAnyWay(), "counted under one outcome only").toBe(1);
   });
 
+  it("an Image Job is counted with endpoint image, whatever its outcome", async () => {
+    const { user, job, step, finished } = await userWithJob(fakes);
+    fakes.runpod.script({ statuses: [completed(job.seed)] });
+
+    await step();
+
+    await expect.poll(() => finished("completed")).toBe(1);
+    expect(fakes.grafana.labelNames(JOBS_FINISHED)).toContain("endpoint");
+    expect(fakes.grafana.labelValues(JOBS_FINISHED, "endpoint", { "user.id": user.id })).toEqual(["image"]);
+    expect(fakes.grafana.labelValues(JOBS_FINISHED, "endpoint"), "every Job finished so far is an Image Job").toEqual(["image"]);
+  });
+
   it("a cancelled Job is counted with outcome cancelled", async () => {
     const { step, finished, finishedInAnyWay } = await userWithJob(fakes);
     fakes.runpod.script({ statuses: [status("CANCELLED")] });
@@ -138,7 +150,7 @@ describe("what a push carries", () => {
   it("is not folded into an overflow series when more than 2,000 Users have finished Jobs", async () => {
     const users = Array.from({ length: 2_100 }, () => randomUUID());
 
-    for (const userId of users) recordJobFinished(userId, "completed");
+    for (const userId of users) recordJobFinished("image", userId, "completed");
 
     const last = users[users.length - 1];
     await expect.poll(() => fakes.grafana.counter(JOBS_FINISHED, { "user.id": last, outcome: "completed" })).toBe(1);

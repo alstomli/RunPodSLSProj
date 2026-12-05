@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { expect, test } from "@playwright/test";
-import { makePng } from "../../scripts/demo-runpod.mjs";
+import { DEMO_VIDEO, makePng } from "../../scripts/demo-runpod.mjs";
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -76,6 +76,71 @@ test("sign in, generate an Image, watch it finish, download it and delete it", a
   await expect(item).toHaveCount(0);
   expect(asked).toEqual(["Delete this Image?"]);
   expect((await page.request.get(`${appUrl}/api/images/${imageId}/file`)).status()).toBe(404);
+});
+
+test("make a Video from a finished Image, watch it finish after a reload, play it, download it and delete it", async ({ page }) => {
+  const appUrl = smokeEnv("SMOKE_APP_URL");
+  await page.goto(`${appUrl}/sign-in`);
+  await page.getByLabel("Email").fill(smokeEnv("SMOKE_USER_EMAIL"));
+  await page.getByLabel("Password").fill(smokeEnv("SMOKE_USER_PASSWORD"));
+  await page.getByRole("button", { name: "Sign in" }).click();
+
+  const IMAGE_PROMPT = "A calm harbour at dawn";
+  await page.getByLabel("Prompt", { exact: true }).fill(IMAGE_PROMPT);
+  await page.getByRole("button", { name: "Generate", exact: true }).click();
+  const item = page.getByRole("region", { name: "Gallery" }).getByRole("listitem").filter({ hasText: IMAGE_PROMPT });
+  await expect(item.getByRole("img", { name: IMAGE_PROMPT })).toBeVisible({ timeout: 30_000 });
+
+  await item.getByRole("button", { name: "Make a Video" }).click();
+  const form = page.getByRole("dialog", { name: "Make a Video" });
+  await expect(form.getByRole("img", { name: IMAGE_PROMPT })).toBeVisible();
+  const videoPrompt = form.getByLabel("Video prompt");
+  await expect(videoPrompt).toHaveValue(IMAGE_PROMPT);
+  await expect(form.getByTestId("videos-left")).toHaveText("You have 3 Videos left in the 24 hours.");
+  await videoPrompt.fill("The boats rock gently!");
+  await form.getByRole("button", { name: "Generate Video" }).click();
+  await expect(form).toBeHidden();
+
+  const panel = page.getByRole("region", { name: "Your Video" });
+  const status = panel.getByRole("status");
+  await expect(status).toContainText(/Sent|In the queue|In progress/);
+  await page.reload();
+  await expect(status).toContainText(/Sent|In the queue|In progress/);
+  await expect(panel.getByTestId("elapsed")).toHaveText(/^\d+:\d\d$/);
+  await expect(panel.getByRole("button", { name: "Cancel" })).toBeVisible();
+  await expect(item.getByRole("button", { name: "Make a Video" })).toBeDisabled();
+  await expect(item).toContainText("Your Video is still being made.");
+
+  await expect(status).toContainText("Done", { timeout: 30_000 });
+  const player = panel.locator("video");
+  await expect(player).toBeVisible();
+  await expect(player).toHaveAttribute("controls", "");
+  await expect(panel.getByRole("button", { name: "Cancel" })).toBeHidden();
+  await expect(item.getByRole("button", { name: "Make a Video" })).toBeEnabled();
+
+  const seedText = await panel.getByText(/Seed \d+/).textContent();
+  const seed = Number(seedText?.match(/Seed (\d+)/)?.[1]);
+  expect(Number.isInteger(seed)).toBe(true);
+  const downloading = page.waitForEvent("download");
+  await panel.getByRole("link", { name: "Download" }).click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toBe(`the-boats-rock-gently_seed${seed}.mp4`);
+  const saved = test.info().outputPath(download.suggestedFilename());
+  await download.saveAs(saved);
+  expect(fs.readFileSync(saved).equals(DEMO_VIDEO), "the fake Video Endpoint's MP4").toBe(true);
+
+  await expect(panel).toContainText("Videos are deleted after 7 days.");
+  const asked: string[] = [];
+  page.once("dialog", (dialog) => {
+    asked.push(dialog.message());
+    void dialog.accept();
+  });
+  await panel.getByRole("button", { name: "Delete" }).click();
+  await expect(panel).toBeHidden();
+  expect(asked).toEqual(["Delete this Video?"]);
+  await page.reload();
+  await expect(item).toHaveCount(1);
+  await expect(page.getByRole("region", { name: "Your Video" })).toBeHidden();
 });
 
 test("an unfinished Job in the Gallery has no Delete button", async ({ page }) => {

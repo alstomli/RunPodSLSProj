@@ -1,5 +1,5 @@
 import "server-only";
-import { config as appConfig, type Config } from "./config";
+import { config as appConfig, type EndpointName, type RunpodEndpoint } from "./config";
 import { recordRunpodCallFailed, type RunpodCall } from "./metrics";
 import type { Settings } from "./settings";
 import { errorMessage, field, isOneOf } from "./utils/unknown";
@@ -26,6 +26,8 @@ function secondsFrom(figure: unknown): number | undefined {
 
 export type JobInput = Required<Settings>;
 
+export type VideoJobInput = { image_base64: string; prompt: string; seed: number; upload_url: string };
+
 export class RunpodError extends Error {
   constructor(
     message: string,
@@ -48,11 +50,14 @@ const JOB_UNKNOWN_TO_RUNPOD = 404;
 
 export const RESULT_EXPIRED_ON_RUNPOD = "result expired on Runpod";
 
-export function runpodClient(
-  config: Pick<Config, "runpodApiBase" | "runpodApiKey"> = appConfig(),
-  retryDelaysMs: readonly number[] = RETRY_DELAYS_MS,
-) {
-  const { runpodApiBase: base, runpodApiKey: key } = config;
+export function configuredEndpoint(name: EndpointName): RunpodEndpoint {
+  const endpoint = appConfig().runpodEndpoints[name];
+  if (!endpoint) throw new Error(`No ${name} Endpoint is configured`);
+  return endpoint;
+}
+
+export function runpodClient(endpoint: RunpodEndpoint | EndpointName, retryDelaysMs: readonly number[] = RETRY_DELAYS_MS) {
+  const { name: endpointName, apiBase: base, apiKey: key } = typeof endpoint === "string" ? configuredEndpoint(endpoint) : endpoint;
 
   async function call(
     name: RunpodCall,
@@ -71,7 +76,7 @@ export function runpodClient(
           (safeToRepeat ? retryable(status) : status === 429) &&
           attempt < retryDelaysMs.length;
         if (!again) {
-          if (status === undefined || status !== notAFailure) recordRunpodCallFailed(name, status);
+          if (status === undefined || status !== notAFailure) recordRunpodCallFailed(endpointName, name, status);
           throw error;
         }
         await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt]));
@@ -107,7 +112,7 @@ export function runpodClient(
   }
 
   return {
-    async submit(input: JobInput): Promise<string> {
+    async submit(input: JobInput | VideoJobInput): Promise<string> {
       const id = field(await call("run", "POST", "/run", { input }, { safeToRepeat: false }), "id");
       if (typeof id !== "string" || !id) throw new RunpodError("Runpod accepted the Job but sent no Job id");
       return id;

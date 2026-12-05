@@ -56,6 +56,7 @@ describe("Jobs refused, as Grafana Cloud receives them", () => {
     await expect.poll(() => refused("user")).toBe(1);
     expect(refused(), "counted under one limit only").toBe(1);
     expect(finished(), "Jobs finished for the refused User").toBeUndefined();
+    expect(fakes.grafana.labelValues(JOBS_REFUSED, "endpoint", { "user.id": user.id })).toEqual(["image"]);
   });
 
   it("a Job that is accepted adds nothing", async () => {
@@ -82,6 +83,7 @@ describe("Jobs refused, as Grafana Cloud receives them", () => {
     expect(refused(), "counted under one limit only").toBe(1);
     expect(finished(), "Jobs finished for the refused User").toBeUndefined();
     expect(other.refused(), "the User whose Job filled the site was refused nothing").toBeUndefined();
+    expect(fakes.grafana.labelValues(JOBS_REFUSED, "endpoint", { "user.id": user.id, limit: "site" })).toEqual(["image"]);
     expect(fakes.runpod.requests, "nothing reached Runpod").toHaveLength(0);
   });
 });

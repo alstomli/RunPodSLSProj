@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { isFinished, STATUS_LABELS, type ImageView } from "@/lib/image-view";
+import { isFinished, STATUS_LABELS, type ImageStatus, type ImageView } from "@/lib/image-view";
 import { callApi } from "./call-api";
 import { DownloadLink } from "./download-link";
 import { ImageFile } from "./image-file";
@@ -54,8 +54,10 @@ export function CurrentJob({ job }: { job: ImageView }) {
   );
 }
 
-function useElapsedSeconds(job: ImageView) {
-  const [tick, setTick] = useState<{ job: ImageView; seconds: number } | null>(null);
+type JobWithElapsedTime = { status: ImageStatus; elapsedSeconds: number };
+
+export function useElapsedSeconds(job: JobWithElapsedTime) {
+  const [tick, setTick] = useState<{ job: JobWithElapsedTime; seconds: number } | null>(null);
 
   useEffect(() => {
     if (isFinished(job.status)) return;
@@ -70,7 +72,7 @@ function useElapsedSeconds(job: ImageView) {
   return job.elapsedSeconds + (isFinished(job.status) ? 0 : since);
 }
 
-function formatElapsed(total: number) {
+export function formatElapsed(total: number) {
   const hours = Math.floor(total / 3600);
   const minutes = Math.floor((total % 3600) / 60);
   const seconds = String(total % 60).padStart(2, "0");

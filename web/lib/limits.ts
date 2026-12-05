@@ -45,21 +45,40 @@ const SITE_LIMIT_WINDOW_MS = 24 * 60 * 60_000;
 const COUNT_TIME_LIMIT_MS = 5000;
 
 export async function jobsCountedAgainstSiteLimit(now = Date.now()): Promise<number> {
+  return countedAgainstSiteLimit(COUNTED_JOBS_TABLE, "Jobs", now);
+}
+
+export async function videosCountedAgainstSiteLimit(now = Date.now()): Promise<number> {
+  return countedAgainstSiteLimit(COUNTED_VIDEOS_TABLE, "Video Jobs", now);
+}
+
+async function countedAgainstSiteLimit(table: string, what: string, now: number): Promise<number> {
   const { count, error } = await serviceClient()
-    .from(COUNTED_JOBS_TABLE)
+    .from(table)
     .select("*", { count: "exact", head: true })
     .eq("refused", false)
     .gt("created_at", new Date(now - SITE_LIMIT_WINDOW_MS).toISOString())
     .abortSignal(AbortSignal.timeout(COUNT_TIME_LIMIT_MS));
   if (error || count === null) {
-    throw new Error(`Couldn't count the Jobs against the Site limit: ${error?.message || "no count came back"}`);
+    throw new Error(`Couldn't count the ${what} against the Site limit: ${error?.message || "no count came back"}`);
   }
   return count;
 }
 
-export async function publishJobLimits({ userLimit, siteLimit }: JobLimits) {
+export async function publishJobLimits(limits: JobLimits) {
+  await publishLimits(JOB_LIMITS_TABLE, "Job limits", limits);
+}
+
+export const VIDEO_LIMITS_TABLE = "video_limits";
+export const COUNTED_VIDEOS_TABLE = "counted_videos";
+
+export async function publishVideoLimits(limits: JobLimits) {
+  await publishLimits(VIDEO_LIMITS_TABLE, "Video limits", limits);
+}
+
+async function publishLimits(table: string, what: string, { userLimit, siteLimit }: JobLimits) {
   const { error } = await serviceClient()
-    .from(JOB_LIMITS_TABLE)
+    .from(table)
     .upsert({ singleton: true, user_limit: userLimit, site_limit: siteLimit, updated_at: new Date().toISOString() });
-  if (error) throw new Error(`Couldn't publish the Job limits: ${error.message}`);
+  if (error) throw new Error(`Couldn't publish the ${what}: ${error.message}`);
 }

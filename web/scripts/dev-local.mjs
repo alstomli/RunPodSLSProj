@@ -39,7 +39,15 @@ const env = {
   RUNPOD_ENDPOINT_ID: "local-dev",
   RUNPOD_API_BASE: fakeRunpod ? (await startDemoRunpod()).url : UNREACHABLE_RUNPOD,
   SITE_LIMIT: process.env.SITE_LIMIT ?? String(LOCAL_SITE_LIMIT),
+  SITE_VIDEO_LIMIT: process.env.SITE_VIDEO_LIMIT ?? String(LOCAL_SITE_LIMIT),
 };
+if (fakeRunpod) {
+  env.RUNPOD_VIDEO_API_KEY = "local-dev";
+  env.RUNPOD_VIDEO_ENDPOINT_ID = "local-dev-video";
+  env.RUNPOD_VIDEO_API_BASE = (await startDemoRunpod()).url;
+} else {
+  delete env.RUNPOD_VIDEO_ENDPOINT_ID;
+}
 for (const name of GRAFANA_CLOUD_VARIABLES) delete env[name];
 
 const command = prod

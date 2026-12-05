@@ -24,8 +24,8 @@ describe("configuration", () => {
   });
 
   it("sends Jobs to the Endpoint on Runpod unless RUNPOD_API_BASE overrides it", () => {
-    expect(loadConfig(ENV).runpodApiBase).toBe("https://api.runpod.ai/v2/ep1");
-    expect(loadConfig({ ...ENV, RUNPOD_API_BASE: "http://127.0.0.1:9999/" }).runpodApiBase).toBe("http://127.0.0.1:9999");
+    expect(loadConfig(ENV).runpodEndpoints.image.apiBase).toBe("https://api.runpod.ai/v2/ep1");
+    expect(loadConfig({ ...ENV, RUNPOD_API_BASE: "http://127.0.0.1:9999/" }).runpodEndpoints.image.apiBase).toBe("http://127.0.0.1:9999");
   });
 
   it("runs the Job follower timer unless JOB_FOLLOWER is off", () => {
@@ -36,6 +36,12 @@ describe("configuration", () => {
   it("limits each User to 20 Jobs and the site to 200 Jobs in 24 hours unless USER_LIMIT or SITE_LIMIT overrides it", () => {
     expect(loadConfig(ENV).jobLimits).toEqual({ userLimit: 20, siteLimit: 200 });
     expect(loadConfig({ ...ENV, USER_LIMIT: " 5 ", SITE_LIMIT: "1000" }).jobLimits).toEqual({ userLimit: 5, siteLimit: 1000 });
+  });
+
+  it("limits each User to 3 Videos and the site to 30 Videos in 24 hours unless USER_VIDEO_LIMIT or SITE_VIDEO_LIMIT overrides it", () => {
+    expect(loadConfig(ENV).videoLimits).toEqual({ userLimit: 3, siteLimit: 30 });
+    expect(loadConfig({ ...ENV, USER_VIDEO_LIMIT: " 5 ", SITE_VIDEO_LIMIT: "100" }).videoLimits).toEqual({ userLimit: 5, siteLimit: 100 });
+    expect(loadConfig({ ...ENV, USER_LIMIT: "7" }).videoLimits, "the Image limits are apart").toEqual({ userLimit: 3, siteLimit: 30 });
   });
 
   it("leaves SIGTERM and SIGINT to the app only when NEXT_MANUAL_SIG_HANDLE is set, as Next decides", () => {
@@ -86,7 +92,7 @@ describe("configuration", () => {
   });
 
   it("refuses a limit that isn't a positive whole number", () => {
-    for (const name of ["USER_LIMIT", "SITE_LIMIT"]) {
+    for (const name of ["USER_LIMIT", "SITE_LIMIT", "USER_VIDEO_LIMIT", "SITE_VIDEO_LIMIT"]) {
       for (const bad of ["0", "-3", "2.5", "ten", "1e3", "20 Jobs"]) {
         expect(() => loadConfig({ ...ENV, [name]: bad }), `${name}=${bad}`).toThrow(name);
       }

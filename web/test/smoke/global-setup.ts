@@ -14,6 +14,7 @@ const distDir = ".next-smoke";
 export default async function globalSetup() {
   const stack = ensureStack();
   const runpod = await startDemoRunpod(0);
+  const videoRunpod = await startDemoRunpod(0);
 
   const port = await freePort();
   const env: NodeJS.ProcessEnv = {
@@ -24,7 +25,11 @@ export default async function globalSetup() {
     RUNPOD_API_KEY: "smoke-test-key",
     RUNPOD_ENDPOINT_ID: "smoke-test-endpoint",
     RUNPOD_API_BASE: runpod.url,
+    RUNPOD_VIDEO_API_KEY: "smoke-test-video-key",
+    RUNPOD_VIDEO_ENDPOINT_ID: "smoke-test-video-endpoint",
+    RUNPOD_VIDEO_API_BASE: videoRunpod.url,
     SITE_LIMIT: String(LOCAL_SITE_LIMIT),
+    SITE_VIDEO_LIMIT: String(LOCAL_SITE_LIMIT),
     NEXT_DIST_DIR: distDir,
     NEXT_TELEMETRY_DISABLED: "1",
   };
@@ -44,6 +49,7 @@ export default async function globalSetup() {
     stop(server);
     fs.closeSync(log);
     await runpod.close();
+    await videoRunpod.close();
   };
 
   try {
