@@ -65,19 +65,20 @@ async function countedAgainstSiteLimit(table: string, what: string, now: number)
   return count;
 }
 
-export async function publishJobLimits({ userLimit, siteLimit }: JobLimits) {
-  const { error } = await serviceClient()
-    .from(JOB_LIMITS_TABLE)
-    .upsert({ singleton: true, user_limit: userLimit, site_limit: siteLimit, updated_at: new Date().toISOString() });
-  if (error) throw new Error(`Couldn't publish the Job limits: ${error.message}`);
+export async function publishJobLimits(limits: JobLimits) {
+  await publishLimits(JOB_LIMITS_TABLE, "Job limits", limits);
 }
 
 export const VIDEO_LIMITS_TABLE = "video_limits";
 export const COUNTED_VIDEOS_TABLE = "counted_videos";
 
-export async function publishVideoLimits({ userLimit, siteLimit }: JobLimits) {
+export async function publishVideoLimits(limits: JobLimits) {
+  await publishLimits(VIDEO_LIMITS_TABLE, "Video limits", limits);
+}
+
+async function publishLimits(table: string, what: string, { userLimit, siteLimit }: JobLimits) {
   const { error } = await serviceClient()
-    .from(VIDEO_LIMITS_TABLE)
+    .from(table)
     .upsert({ singleton: true, user_limit: userLimit, site_limit: siteLimit, updated_at: new Date().toISOString() });
-  if (error) throw new Error(`Couldn't publish the Video limits: ${error.message}`);
+  if (error) throw new Error(`Couldn't publish the ${what}: ${error.message}`);
 }

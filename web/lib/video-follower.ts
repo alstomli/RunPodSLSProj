@@ -1,9 +1,17 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { config } from "./config";
-import { NEVER_REACHED_RUNPOD, NEVER_SENT_AFTER_MS, reasonFrom, RESULT_EXPIRED } from "./follow-rules";
+import { reasonFrom, RESULT_EXPIRED } from "./follow-rules";
+import {
+  failRowsThatNeverReachedRunpod,
+  OUTCOMES_UNLESS_COMPLETED,
+  recordEnded,
+  updateUnfinished,
+  type EndedOutcome,
+  type UnfinishedOutcome,
+} from "./follow-steps";
 import { UNFINISHED_STATUSES } from "./image-view";
-import { recordJobFinished, recordJobTimes, type FailureReason, type JobTimes } from "./metrics";
+import { recordJobFinished, recordJobTimes, type JobTimes } from "./metrics";
 import type { RetentionOptions } from "./retention";
 import { RESULT_EXPIRED_ON_RUNPOD, runpodClient, type Runpod, type RunpodJob, type RunpodStatus } from "./runpod";
 import { COUNTED_VIDEOS_TABLE } from "./limits";
@@ -14,13 +22,10 @@ export const VIDEO_NOT_UPLOADED = "The Worker finished, but the Video never arri
 
 export const VIDEO_SIZE_MISMATCH = "The Worker finished, but the Video in Storage isn't the size the Worker reported.";
 
-// Follows unfinished Videos the way the Image follower follows Images (ADR 0003): every write is conditional
-// on the row still being unfinished, so running it twice, or in two copies of the app, is harmless.
-// Returns false when some Video couldn't be followed this time.
 export async function followPendingVideos(service: SupabaseClient, options: RetentionOptions): Promise<boolean> {
   const endpoint = config().runpodEndpoints.video;
   if (!endpoint) return true;
-  await failVideosThatNeverReachedRunpod(service, options);
+  await failRowsThatNeverReachedRunpod(service, FOLLOWED_VIDEOS, options);
 
   const rows = await listUnfinishedVideos(service, options);
   const runpod = runpodClient(endpoint);
@@ -38,9 +43,6 @@ export async function followPendingVideos(service: SupabaseClient, options: Rete
   return everyVideoFollowed;
 }
 
-// A User keeps one Video (ADR 0010): once a new Video is completed, every older completed Video of theirs is
-// deleted, file first, then row. This runs on every pass, not only right after a Video completes, so a
-// follower that stopped between the two steps finishes the job next time, and two passes at once are harmless.
 async function deleteReplacedVideos(service: SupabaseClient, { userId }: RetentionOptions): Promise<boolean> {
   let query = service
     .from(VIDEOS_TABLE)
@@ -58,10 +60,10 @@ async function deleteReplacedVideos(service: SupabaseClient, { userId }: Retenti
     return false;
   }
   let everyOneDeleted = true;
-  const usersSeen = new Set<string>();
+  const usersWhoseNewestIsKept = new Set<string>();
   for (const row of data) {
-    if (!usersSeen.has(row.user_id)) {
-      usersSeen.add(row.user_id); // their newest completed Video, which they keep
+    if (!usersWhoseNewestIsKept.has(row.user_id)) {
+      usersWhoseNewestIsKept.add(row.user_id);
       continue;
     }
     if (!(await deleteVideo(service, row, ["completed"]))) everyOneDeleted = false;
@@ -106,62 +108,34 @@ async function deleteFilesNoVideoOwns(service: SupabaseClient, { userId, now = D
   return true;
 }
 
+const MOST_USERS_WITH_AN_UNFINISHED_VIDEO_FOLLOWED = 1000;
+
 async function listUnfinishedVideos(service: SupabaseClient, { userId }: RetentionOptions): Promise<VideoRow[]> {
-  // At most one unfinished Video per User, so one page holds them while there are fewer Users than this.
   let query = service
     .from(VIDEOS_TABLE)
     .select()
     .in("status", UNFINISHED_STATUSES)
     .not("runpod_job_id", "is", null)
     .order("created_at", { ascending: true })
-    .limit(1000);
+    .limit(MOST_USERS_WITH_AN_UNFINISHED_VIDEO_FOLLOWED);
   if (userId) query = query.eq("user_id", userId);
   const { data, error } = await query.overrideTypes<VideoRow[], { merge: false }>();
   if (error) throw new Error(`Couldn't list unfinished Videos: ${error.message}`);
   return data;
 }
 
-async function failVideosThatNeverReachedRunpod(service: SupabaseClient, { userId, now = Date.now() }: RetentionOptions) {
-  let update = service
-    .from(VIDEOS_TABLE)
-    .update({ status: "failed", error: NEVER_REACHED_RUNPOD, finished_at: new Date(now).toISOString() })
-    .eq("status", "pending")
-    .is("runpod_job_id", null)
-    .lt("created_at", new Date(now - NEVER_SENT_AFTER_MS).toISOString());
-  if (userId) update = update.eq("user_id", userId);
-  const { data, error } = await update.select("user_id").overrideTypes<Pick<VideoRow, "user_id">[], { merge: false }>();
-  if (error) {
-    console.error(`Job follower: couldn't fail Videos that never reached Runpod: ${error.message}`);
-    return;
-  }
-  for (const row of data) recordJobFinished("video", row.user_id, "failed", "never_reached_runpod");
-}
+const FOLLOWED_VIDEOS = { table: VIDEOS_TABLE, endpoint: "video", rows: "Videos" } as const;
 
-type Facts = Pick<VideoRow, "width" | "height" | "frames" | "fps"> & { sizeBytes: number | null };
+type ReportedVideoFacts = Pick<VideoRow, "width" | "height" | "frames" | "fps"> & { sizeBytes: number | null };
 
-type Outcome =
-  | { status: "in_queue" | "in_progress" }
-  | { status: "completed"; facts: Facts }
-  | { status: "failed"; reason: string; failureReason: FailureReason }
-  | { status: "cancelled"; reason: string };
+type Outcome = UnfinishedOutcome | { status: "completed"; facts: ReportedVideoFacts } | EndedOutcome;
 
 const OUTCOMES: { [S in RunpodStatus]: (job: RunpodJob) => Outcome } = {
-  IN_QUEUE: () => ({ status: "in_queue" }),
-  IN_PROGRESS: () => ({ status: "in_progress" }),
+  ...OUTCOMES_UNLESS_COMPLETED,
   COMPLETED: (job) => {
     const workerError = reasonFrom(field(job.output, "error"));
     if (workerError) return { status: "failed", reason: workerError, failureReason: "worker_error" };
     return { status: "completed", facts: factsFrom(job.output) };
-  },
-  FAILED: (job) => ({
-    status: "failed",
-    reason: reasonFrom(job.error) ?? "The Job failed on Runpod.",
-    failureReason: "failed_on_runpod",
-  }),
-  CANCELLED: (job) => ({ status: "cancelled", reason: reasonFrom(job.error) ?? "The Job was cancelled." }),
-  TIMED_OUT: (job) => {
-    const reason = reasonFrom(job.error);
-    return { status: "failed", reason: `The Job timed out on Runpod${reason ? `: ${reason}` : "."}`, failureReason: "timed_out" };
   },
 };
 
@@ -169,7 +143,7 @@ function wholeNumber(value: unknown, min: number): number | null {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= min ? value : null;
 }
 
-function factsFrom(output: unknown): Facts {
+function factsFrom(output: unknown): ReportedVideoFacts {
   return {
     width: wholeNumber(field(output, "width"), 1),
     height: wholeNumber(field(output, "height"), 1),
@@ -193,8 +167,7 @@ async function followVideo(service: SupabaseClient, runpod: Runpod, row: VideoRo
   if (await record(service, row, outcome)) recordJobTimes("video", times);
 }
 
-// The Worker uploads the MP4 itself (ADR 0012), so the Video is completed only once its file is in Storage.
-async function checkTheUpload(service: SupabaseClient, row: VideoRow, facts: Facts): Promise<Outcome> {
+async function checkTheUpload(service: SupabaseClient, row: VideoRow, facts: ReportedVideoFacts): Promise<Outcome> {
   const { data, error } = await service.storage.from(VIDEOS_BUCKET).info(videoFilePath(row.user_id, row.id));
   if (error) {
     const status = field(error, "status");
@@ -215,7 +188,7 @@ async function record(service: SupabaseClient, row: VideoRow, outcome: Outcome):
   switch (outcome.status) {
     case "in_queue":
     case "in_progress":
-      if (outcome.status !== row.status) await updateUnfinished(service, row, { status: outcome.status });
+      if (outcome.status !== row.status) await updateUnfinished(service, VIDEOS_TABLE, row.id, { status: outcome.status });
       return false;
     case "completed": {
       const { sizeBytes, ...facts } = outcome.facts;
@@ -227,33 +200,12 @@ async function record(service: SupabaseClient, row: VideoRow, outcome: Outcome):
         error: null,
         finished_at: finishedAt(),
       };
-      if (!(await updateUnfinished(service, row, changes))) return false;
+      if (!(await updateUnfinished(service, VIDEOS_TABLE, row.id, changes))) return false;
       recordJobFinished("video", row.user_id, "completed");
       return true;
     }
-    case "failed": {
-      const changes = { status: outcome.status, error: outcome.reason, finished_at: finishedAt() };
-      if (!(await updateUnfinished(service, row, changes))) return false;
-      recordJobFinished("video", row.user_id, "failed", outcome.failureReason);
-      return true;
-    }
-    case "cancelled": {
-      const changes = { status: outcome.status, error: outcome.reason, finished_at: finishedAt() };
-      if (!(await updateUnfinished(service, row, changes))) return false;
-      recordJobFinished("video", row.user_id, "cancelled");
-      return true;
-    }
+    case "failed":
+    case "cancelled":
+      return recordEnded(service, FOLLOWED_VIDEOS, row, outcome);
   }
-}
-
-async function updateUnfinished(service: SupabaseClient, row: VideoRow, changes: Partial<VideoRow>) {
-  const { data: changed, error } = await service
-    .from(VIDEOS_TABLE)
-    .update(changes)
-    .eq("id", row.id)
-    .in("status", UNFINISHED_STATUSES)
-    .select("id")
-    .overrideTypes<Pick<VideoRow, "id">[], { merge: false }>();
-  if (error) throw new Error(`Couldn't update the Video: ${error.message}`);
-  return changed.length > 0;
 }
