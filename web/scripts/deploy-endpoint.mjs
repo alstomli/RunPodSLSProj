@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { Readable, Transform } from "node:stream";
+import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 
@@ -267,7 +267,6 @@ async function fetchAdapter(settings, target) {
   const url = `${settings.huggingFaceBase}/${settings.adapterRepo}/resolve/main/${encodeURIComponent(file)}`;
   const label = `the adapter file ${file} from the Hugging Face repository ${settings.adapterRepo}`;
   const partial = `${target}.partial`;
-  const hash = crypto.createHash("sha256");
   try {
     const signal = AbortSignal.timeout(ADAPTER_DOWNLOAD_TIMEOUT_MS);
     const response = await openAdapterDownload(settings, url, signal);
@@ -276,19 +275,13 @@ async function fetchAdapter(settings, target) {
       throw new DeployError(`Hugging Face answered ${response.status} to the download of ${label}`);
     }
     fs.mkdirSync(path.dirname(target), { recursive: true });
-    const hashing = new Transform({
-      transform(chunk, _encoding, done) {
-        hash.update(chunk);
-        done(null, chunk);
-      },
-    });
-    await pipeline(Readable.fromWeb(response.body), hashing, fs.createWriteStream(partial), { signal });
+    await pipeline(Readable.fromWeb(response.body), fs.createWriteStream(partial), { signal });
   } catch (error) {
     fs.rmSync(partial, { force: true });
     if (error instanceof DeployError) throw error;
     throw new DeployError(`couldn't download ${label}: ${messageOf(error)}`);
   }
-  const got = hash.digest("hex");
+  const got = await sha256Of(partial);
   if (got !== sha256) {
     fs.rmSync(partial, { force: true });
     throw new DeployError(
