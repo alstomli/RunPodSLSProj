@@ -18,6 +18,8 @@ ENDPOINT_NAME = "wan22_ti2v_video_worker"
 FRAMES = 121
 FPS = 24
 STEPS = 50
+# About 10 MB for 121 frames at 24 fps, well under the videos bucket's 50 MB limit (ADR 0012).
+MAX_BIT_RATE = 15_000_000
 
 pipe = None
 
@@ -32,6 +34,14 @@ def encode_mp4(frames, fps):
             stream = container.add_stream("libx264", rate=fps)
             stream.height, stream.width = frames.shape[1:3]
             stream.pix_fmt = "yuv420p"
+            # Constant quality, but held to MAX_BIT_RATE by x264's rate buffer (VBV). A small
+            # buffer keeps the burst it allows at the start from pushing a short Video over.
+            stream.options = {
+                "crf": "18",
+                "preset": "medium",
+                "maxrate": str(MAX_BIT_RATE),
+                "bufsize": str(MAX_BIT_RATE // 2),
+            }
             for frame in frames:
                 pixels = (np.clip(frame, 0, 1) * 255).round().astype(np.uint8)
                 for packet in stream.encode(av.VideoFrame.from_ndarray(pixels, format="rgb24")):

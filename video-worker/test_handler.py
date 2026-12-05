@@ -194,6 +194,20 @@ class JobTests(unittest.TestCase):
             self.assertEqual(stream.average_rate, 24)
             self.assertEqual(sum(1 for _ in container.decode(stream)), 121)
 
+    def test_the_mp4_starts_with_its_index_so_browsers_can_play_it_while_it_loads(self):
+        self.run_job(**self.job())
+        video = self.uploaded_video()
+        self.assertLess(video.index(b"moov"), video.index(b"mdat"))
+
+    def test_the_bit_rate_is_capped_at_about_15_mbps_even_for_noise(self):
+        self.use_pipeline(FakePipeline(noise=True))
+        self.run_job(**self.job())
+        seconds = 121 / 24
+        bits_per_second = len(self.uploaded_video()) * 8 / seconds
+        self.assertLess(bits_per_second, 15_000_000 * 1.1)
+        # Noise this size needs far more than that uncapped, so the cap did the work.
+        self.assertGreater(bits_per_second, 10_000_000)
+
 
 if __name__ == "__main__":
     unittest.main()
