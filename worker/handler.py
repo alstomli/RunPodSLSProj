@@ -1,8 +1,10 @@
 """The Worker: generates Images with FLUX.1-dev for the Endpoint. See README.md."""
 
 import base64
+import hashlib
 import io
 import os
+import re
 import secrets
 from pathlib import Path
 
@@ -17,6 +19,16 @@ APP_NAME = "flux-image-worker"
 ENDPOINT_NAME = "flux_dev_worker_v2"
 CACHE_ROOT = Path("/runpod-volume/huggingface-cache/hub")
 
+# The paper-cut adapter (a LoRA on FLUX.1-dev). Only "true" attaches it; README.md says more.
+# The Endpoint's IMAGE_ADAPTER is set from the first line. Keep these three plain NAME = "string"
+# lines, for the deploy script to read the way it reads APP_NAME.
+IMAGE_ADAPTER = "true"
+ADAPTER_FILE = "jianzhi_flux_v1_000001750.safetensors"
+ADAPTER_SHA256 = "6eee7dcc8caf1ea007b065d090d6cb2cc3f5d0acdc3c7db8e21376853c303aab"
+ADAPTER_NAME = "jianzhi"
+# Uploaded with the code by a deploy; git ignores it and .runpodignore lets it through.
+ADAPTER_DIR = Path(__file__).resolve().parent / "adapters"
+
 # Runpod's own logger: on an Endpoint it writes the same levelled JSON lines as the runtime.
 log = runpod.RunPodLogger()
 
@@ -27,6 +39,15 @@ MAX_SEED = 2**32 - 1
 FIELDS = {"prompt", "width", "height", "steps", "guidance", "seed"}
 
 pipe = None
+# True once start_worker has attached the adapter; only then are prompts rewritten.
+adapter_loaded = False
+
+# "jianzhi style", with the "in", "in a" or "in the" that may lead it ("a cat in jianzhi style").
+TRIGGER = re.compile(r"(?:\bin\s+(?:(?:a|an|the)\s+)?)?\bjianzhi\s+style\b", re.IGNORECASE)
+# What removing the phrase can leave at either end: spaces, commas, semicolons, colons and a lone
+# full stop (", plain white background" takes their place). An ellipsis, "?", "!" or anything
+# else there is the User's own and stays.
+LEFT_AT_ENDS = re.compile(r"^(?:[ ,;:]|\.(?!\.))+|(?:[ ,;:]|(?<!\.)\.)+$")
 
 
 def _integer(job_input, name, default, low, high):
@@ -70,6 +91,23 @@ def validate(job_input):
     return settings
 
 
+def rewrite_prompt(prompt):
+    """Return the form the adapter was tested with if the prompt says "jianzhi style", else it unchanged.
+
+    Every occurrence of the phrase goes, and the commas and spaces it leaves behind with it. A prompt
+    that was only the phrase becomes a paper-cut with no subject.
+    """
+    if not TRIGGER.search(prompt):
+        return prompt
+    rest = TRIGGER.sub(" ", prompt)
+    rest = re.sub(r"\s+", " ", rest)
+    rest = re.sub(r"\s+([,;.!?])", r"\1", rest)
+    rest = re.sub(r"([,;])(?:\s*[,;])+", r"\1", rest)  # a doubled comma where the phrase sat
+    rest = LEFT_AT_ENDS.sub("", rest)
+    subject = f" of {rest}" if rest else ""
+    return f"jianzhi style, red Chinese paper-cut{subject}, plain white background"
+
+
 def resolve_snapshot(model_id=MODEL_ID, cache_root=CACHE_ROOT):
     """Find the cached model folder, or raise RuntimeError."""
     model_dir = Path(cache_root) / f"models--{model_id.replace('/', '--')}"
@@ -101,11 +139,11 @@ def load_pipeline():
     return loaded
 
 
-def generate(settings):
+def generate(settings, prompt):
     import torch
 
     image = pipe(
-        settings["prompt"],
+        prompt,
         width=settings["width"],
         height=settings["height"],
         num_inference_steps=settings["steps"],
@@ -141,6 +179,7 @@ app = runpod.App(APP_NAME)
         "HF_TOKEN": runpod.Secret("hf_token"),
         # Seconds a Worker has to load FLUX before Runpod stops it; the decorator has no setting.
         "RUNPOD_INIT_TIMEOUT": "900",
+        "IMAGE_ADAPTER": IMAGE_ADAPTER,
     },
 )
 def generate_image(**job_input):
@@ -150,10 +189,40 @@ def generate_image(**job_input):
         # Runpod logs a returned error only at debug level, so say it here.
         log.warn(f"Job refused: {error}")
         return {"error": str(error)}
-    return {"image_base64": generate(settings), **settings}
+    # Only the pipeline sees the rewritten prompt; the result keeps the User's own words.
+    prompt = rewrite_prompt(settings["prompt"]) if adapter_loaded else settings["prompt"]
+    return {"image_base64": generate(settings, prompt), **settings}
+
+
+def attach_adapter(loaded):
+    """Attach the paper-cut adapter at strength 1.0, without fusing it into FLUX.1-dev."""
+    path = ADAPTER_DIR / ADAPTER_FILE
+    if not path.is_file():
+        raise RuntimeError(
+            f"IMAGE_ADAPTER is true but {path} is missing. Check that the deploy uploaded "
+            f"worker/adapters/{ADAPTER_FILE} (see README.md), or deploy with IMAGE_ADAPTER false."
+        )
+    digest = hashlib.sha256()
+    with path.open("rb") as file:
+        for chunk in iter(lambda: file.read(1 << 20), b""):
+            digest.update(chunk)
+    if digest.hexdigest() != ADAPTER_SHA256:
+        raise RuntimeError(
+            f"IMAGE_ADAPTER is true but {path} has SHA-256 {digest.hexdigest()}, not the pinned "
+            f"ADAPTER_SHA256 {ADAPTER_SHA256}. Check that the deploy uploaded the right "
+            "adapter file (see README.md), or deploy with IMAGE_ADAPTER false."
+        )
+    loaded.load_lora_weights(str(path), adapter_name=ADAPTER_NAME)
 
 
 @generate_image.init
 def start_worker():
-    global pipe
+    global pipe, adapter_loaded
     pipe = load_pipeline()
+    adapter_loaded = False
+    if os.environ.get("IMAGE_ADAPTER") == "true":
+        attach_adapter(pipe)
+        adapter_loaded = True
+        print(f"Paper-cut adapter loaded: {ADAPTER_FILE}")
+    else:
+        print("Paper-cut adapter not loaded: IMAGE_ADAPTER is not true")

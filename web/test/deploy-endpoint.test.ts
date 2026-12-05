@@ -1,8 +1,10 @@
 import { spawn } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { FakeHuggingFace, TEST_HF_TOKEN } from "./fake-hugging-face";
 import { FakeRunpodEndpoints, TEST_DEPLOY_KEY } from "./fake-runpod-endpoints";
 
 const script = path.resolve(__dirname, "..", "scripts", "deploy-endpoint.mjs");
@@ -13,24 +15,61 @@ const ENDPOINT_ID = "gyzts1j879wit5";
 const ENDPOINT_NAME = "flux_dev_worker_v2";
 const APP_NAME = "flux-image-worker";
 const COMMIT = "3333333333333333333333333333333333333333";
+const ADAPTER_REPO = "owner-of-the-site/jianzhi-adapter";
+const ADAPTER_FILE = "jianzhi_flux_v1_000001750.safetensors";
+const ADAPTER_BYTES = Buffer.from("fake paper-cut adapter weights, streamed in place of 172 MB");
+const ADAPTER_SHA256 = crypto.createHash("sha256").update(ADAPTER_BYTES).digest("hex");
 const LIVE = { id: ENDPOINT_ID, name: ENDPOINT_NAME };
 const APP_HOLDING_ONLY_THE_LIVE_ENDPOINT = { name: APP_NAME, environments: [{ name: "default", endpoints: [LIVE] }] };
 
 type Run = { status: number | null; stdout: string; stderr: string; summary: string; rpRuns: RpRun[] };
-type RpRun = { args: string[]; cwd: string; runtimeTag?: string; apiKey?: string; runpodUrlOverride?: string };
+type RpRun = {
+  args: string[];
+  cwd: string;
+  runtimeTag?: string;
+  apiKey?: string;
+  runpodUrlOverride?: string;
+  huggingFaceUrlOverride?: string;
+  hfToken?: string;
+  adapterFiles: string[];
+};
 
 let fake: FakeRunpodEndpoints;
+let huggingFace: FakeHuggingFace;
 let scratch: string;
+let deployedWorker: string;
 
 beforeAll(async () => {
   fake = await FakeRunpodEndpoints.start();
+  huggingFace = await FakeHuggingFace.start();
 });
 
-afterAll(() => fake.close());
+afterAll(async () => {
+  await fake.close();
+  await huggingFace.close();
+});
 
 beforeEach(() => {
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), "deploy-endpoint-"));
+  deployedWorker = workerCopy("deployed-commit", { adapter: "false" });
+  huggingFace.script({ repo: ADAPTER_REPO, files: { [ADAPTER_FILE]: ADAPTER_BYTES } });
 });
+
+// A copy of this repo's worker/ as a commit to deploy, with its IMAGE_ADAPTER line set to `adapter`
+// (or removed, as in a commit from before the adapter) and ADAPTER_SHA256 pinned to the fake file's.
+function workerCopy(commit: string, { adapter, sha256 = ADAPTER_SHA256 }: { adapter: string | null; sha256?: string }): string {
+  const folder = path.join(scratch, commit, "worker");
+  fs.mkdirSync(folder, { recursive: true });
+  for (const file of ["pins.env", "requirements.txt"]) fs.copyFileSync(path.join(workerFolder, file), path.join(folder, file));
+  let code = fs.readFileSync(path.join(workerFolder, "handler.py"), "utf8");
+  if (!/^IMAGE_ADAPTER = ".*"$/m.test(code) || !/^ADAPTER_SHA256 = ".*"$/m.test(code)) {
+    throw new Error("worker/handler.py has no IMAGE_ADAPTER or ADAPTER_SHA256 line for these tests to set");
+  }
+  code = code.replace(/^IMAGE_ADAPTER = ".*"\r?\n/m, adapter === null ? "" : `IMAGE_ADAPTER = "${adapter}"\n`);
+  code = code.replace(/^ADAPTER_SHA256 = ".*"$/m, `ADAPTER_SHA256 = "${sha256}"`);
+  fs.writeFileSync(path.join(folder, "handler.py"), code);
+  return folder;
+}
 
 function readLines(file: string): string[] {
   return fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n").filter(Boolean) : [];
@@ -47,6 +86,10 @@ function rpRunFrom(line: string): RpRun {
     runtimeTag: "runtimeTag" in parsed && typeof parsed.runtimeTag === "string" ? parsed.runtimeTag : undefined,
     apiKey: "apiKey" in parsed && typeof parsed.apiKey === "string" ? parsed.apiKey : undefined,
     runpodUrlOverride: "runpodUrlOverride" in parsed && typeof parsed.runpodUrlOverride === "string" ? parsed.runpodUrlOverride : undefined,
+    huggingFaceUrlOverride:
+      "huggingFaceUrlOverride" in parsed && typeof parsed.huggingFaceUrlOverride === "string" ? parsed.huggingFaceUrlOverride : undefined,
+    hfToken: "hfToken" in parsed && typeof parsed.hfToken === "string" ? parsed.hfToken : undefined,
+    adapterFiles: "adapterFiles" in parsed && Array.isArray(parsed.adapterFiles) ? parsed.adapterFiles.map(String) : [],
   };
 }
 
@@ -61,6 +104,10 @@ function deployEndpoint(overrides: Record<string, string | undefined> = {}): Pro
     DRY_RUN: "true",
     ALLOW_NEW_ENDPOINT: "false",
     DEPLOY_ENDPOINT_RUNPOD_URL: fake.url,
+    WORKER_FOLDER: deployedWorker,
+    HF_JIANZHI_ADAPTOR_ID: ADAPTER_REPO,
+    HF_JIANZHI_LORA_TOKEN: TEST_HF_TOKEN,
+    DEPLOY_ENDPOINT_HUGGING_FACE_URL: huggingFace.url,
     RP_COMMAND: JSON.stringify([process.execPath, fakeRp]),
     FAKE_RP_RECORD: record,
     FAKE_RP_DEPLOYS_TO: fake.url,
@@ -111,7 +158,7 @@ describe("Deploy endpoint (dry run)", () => {
     expect(run.rpRuns).toHaveLength(1);
     expect(run.rpRuns[0].args).toEqual(["flash", "deploy", "--build-only", "--python-version", PYTHON_VERSION]);
     expect(run.rpRuns[0].runtimeTag).toBe(RUNPOD_RUNTIME_TAG);
-    expect(fs.realpathSync(run.rpRuns[0].cwd)).toBe(fs.realpathSync(workerFolder));
+    expect(fs.realpathSync(run.rpRuns[0].cwd)).toBe(fs.realpathSync(deployedWorker));
     for (const fact of [COMMIT, ENDPOINT_NAME, ENDPOINT_ID, RUNPOD_RUNTIME_TAG, RUNPOD_VERSION, "Dry run"]) {
       expect(run.summary).toContain(fact);
     }
@@ -282,9 +329,7 @@ describe("Deploy endpoint (dry run)", () => {
   });
 
   it("deploys the Worker folder WORKER_FOLDER names, with that folder's pins", async () => {
-    const chosenWorker = path.join(scratch, "chosen-commit", "worker");
-    fs.mkdirSync(chosenWorker, { recursive: true });
-    fs.copyFileSync(path.join(workerFolder, "handler.py"), path.join(chosenWorker, "handler.py"));
+    const chosenWorker = workerCopy("chosen-commit", { adapter: "false" });
     fs.writeFileSync(path.join(chosenWorker, "pins.env"), "RUNPOD_VERSION=9.9.9\nRUNPOD_RUNTIME_TAG=chosen-tag\nPYTHON_VERSION=3.99\n");
     fake.script({ endpoints: [LIVE], app: APP_HOLDING_ONLY_THE_LIVE_ENDPOINT });
 
@@ -341,7 +386,7 @@ describe("Deploy endpoint (real deploy)", () => {
     expect(run.rpRuns).toHaveLength(1);
     expect(run.rpRuns[0].args).toEqual(["flash", "deploy", "--python-version", PYTHON_VERSION]);
     expect(run.rpRuns[0].runtimeTag).toBe(RUNPOD_RUNTIME_TAG);
-    expect(fs.realpathSync(run.rpRuns[0].cwd)).toBe(fs.realpathSync(workerFolder));
+    expect(fs.realpathSync(run.rpRuns[0].cwd)).toBe(fs.realpathSync(deployedWorker));
     expect(fake.deploys).toBe(1);
     expect(fake.requests.map((request) => `${request.method} ${request.path}`)).toEqual([
       `GET /v2/serverless/${ENDPOINT_ID}`,
@@ -445,5 +490,185 @@ describe("Deploy endpoint with allow_new_endpoint", () => {
       `Allowed by \`allow_new_endpoint\`: the Endpoint ${ENDPOINT_ID} is named "flux_dev_worker", but the code names "${ENDPOINT_NAME}"`,
     );
     expect(run.stdout).toBe(run.summary);
+  });
+});
+
+describe("Deploy endpoint with the paper-cut adapter declared on", () => {
+  const adapterPath = () => path.join(deployedWorker, "adapters", ADAPTER_FILE);
+
+  beforeEach(() => {
+    deployedWorker = workerCopy("deployed-commit", { adapter: "true" });
+    fake.script({ endpoints: [LIVE], app: APP_HOLDING_ONLY_THE_LIVE_ENDPOINT, endpointsAfterDeploy: [LIVE] });
+  });
+
+  it.each([
+    ["a dry run", "true"],
+    ["a real deploy", "false"],
+  ])("on %s, fetches the file from Hugging Face into the Worker folder before rp runs, and the deploy goes ahead", async (_kind, dryRun) => {
+    const run = await deployEndpoint({ DRY_RUN: dryRun });
+
+    expect(run.status, run.stderr).toBe(0);
+    expect(huggingFace.requests.map((request) => request.path)).toEqual([`/${ADAPTER_REPO}/resolve/main/${ADAPTER_FILE}`]);
+    expect(huggingFace.requests[0].authorization).toBe(`Bearer ${TEST_HF_TOKEN}`);
+    expect(fs.readFileSync(adapterPath())).toEqual(ADAPTER_BYTES);
+    expect(run.rpRuns).toHaveLength(1);
+    expect(run.rpRuns[0].adapterFiles).toEqual([ADAPTER_FILE]);
+    expect(run.summary).toContain(`| Paper-cut adapter | included: \`${ADAPTER_FILE}\`, fetched from \`${ADAPTER_REPO}\` |`);
+  });
+
+  it("follows Hugging Face's redirect to its file host without sending the token there", async () => {
+    huggingFace.script({ repo: ADAPTER_REPO, files: { [ADAPTER_FILE]: ADAPTER_BYTES }, redirectToCdn: true });
+
+    const run = await deployEndpoint();
+
+    expect(run.status, run.stderr).toBe(0);
+    expect(huggingFace.requests.map((request) => [request.host, request.authorization])).toEqual([
+      ["hub", `Bearer ${TEST_HF_TOKEN}`],
+      ["cdn", undefined],
+    ]);
+    expect(fs.readFileSync(adapterPath())).toEqual(ADAPTER_BYTES);
+  });
+
+  it("doesn't fetch a file already in place with the pinned SHA-256, and then needs neither the variable nor the token", async () => {
+    fs.mkdirSync(path.dirname(adapterPath()), { recursive: true });
+    fs.writeFileSync(adapterPath(), ADAPTER_BYTES);
+
+    const run = await deployEndpoint({ HF_JIANZHI_ADAPTOR_ID: undefined, HF_JIANZHI_LORA_TOKEN: undefined });
+
+    expect(run.status, run.stderr).toBe(0);
+    expect(huggingFace.requests).toEqual([]);
+    expect(run.rpRuns[0].adapterFiles).toEqual([ADAPTER_FILE]);
+    expect(run.summary).toContain(`| Paper-cut adapter | included: \`${ADAPTER_FILE}\`, already in the Worker folder |`);
+  });
+
+  it("fetches the file again over one in place whose SHA-256 isn't the pinned one", async () => {
+    fs.mkdirSync(path.dirname(adapterPath()), { recursive: true });
+    fs.writeFileSync(adapterPath(), "an older checkpoint");
+
+    const run = await deployEndpoint();
+
+    expect(run.status, run.stderr).toBe(0);
+    expect(huggingFace.requests).toHaveLength(1);
+    expect(fs.readFileSync(adapterPath())).toEqual(ADAPTER_BYTES);
+    expect(run.summary).toContain(
+      `| Paper-cut adapter | included: \`${ADAPTER_FILE}\`, fetched from \`${ADAPTER_REPO}\`, replacing a file in the Worker folder whose SHA-256 wasn't the pinned one |`,
+    );
+  });
+
+  it.each(["../x", "owner/..", "owner/../x", ".owner/name", "owner/.name", "own..er/name", "owner/na..me"])(
+    "refuses before any request an HF_JIANZHI_ADAPTOR_ID of %s, whose owner or name starts with a dot or holds two",
+    async (repo) => {
+      const run = await deployEndpoint({ HF_JIANZHI_ADAPTOR_ID: repo });
+
+      expect(run.status).toBe(1);
+      expect(huggingFace.requests).toEqual([]);
+      expect(fake.requests).toEqual([]);
+      expect(run.rpRuns).toEqual([]);
+      expect(run.stderr).toBe(
+        `Deploy endpoint failed: HF_JIANZHI_ADAPTOR_ID must be a Hugging Face repository id such as owner/name, not ${JSON.stringify(repo)}\n`,
+      );
+    },
+  );
+
+  describe.each([
+    ["a dry run", "true"],
+    ["a real deploy", "false"],
+  ])("on %s", (_kind, dryRun) => {
+    it.each([
+      [401, "the token can't read the repository"],
+      [404, "the repository has no such file"],
+    ])("refuses before rp runs, or Runpod is asked anything, when Hugging Face answers %i (%s)", async (answer) => {
+      huggingFace.script({ repo: ADAPTER_REPO, files: { [ADAPTER_FILE]: ADAPTER_BYTES }, answer });
+
+      const run = await deployEndpoint({ DRY_RUN: dryRun });
+
+      expect(run.status).toBe(1);
+      expect(run.rpRuns).toEqual([]);
+      expect(fake.requests).toEqual([]);
+      expect(fake.deploys).toBe(0);
+      expect(run.summary).toBe("");
+      expect(run.stderr.split("\n").at(-2)).toBe(
+        `Deploy endpoint failed: Hugging Face answered ${answer} to the download of the adapter file ${ADAPTER_FILE} from the Hugging Face repository ${ADAPTER_REPO}`,
+      );
+      expect(fs.existsSync(path.join(deployedWorker, "adapters", ADAPTER_FILE))).toBe(false);
+    });
+
+    it("refuses before rp runs when Hugging Face can't be reached", async () => {
+      const run = await deployEndpoint({ DRY_RUN: dryRun, DEPLOY_ENDPOINT_HUGGING_FACE_URL: "http://127.0.0.1:1" });
+
+      expect(run.status).toBe(1);
+      expect(run.rpRuns).toEqual([]);
+      expect(fake.requests).toEqual([]);
+      expect(run.stderr.split("\n").at(-2)).toMatch(
+        new RegExp(`^Deploy endpoint failed: couldn't download the adapter file ${ADAPTER_FILE} from the Hugging Face repository ${ADAPTER_REPO}: .+$`),
+      );
+    });
+
+    it("refuses before rp runs, and leaves no file behind, when the fetched file's SHA-256 isn't the pinned one", async () => {
+      const pinned = "0".repeat(64);
+      deployedWorker = workerCopy("pinned-elsewhere", { adapter: "true", sha256: pinned });
+
+      const run = await deployEndpoint({ DRY_RUN: dryRun });
+
+      expect(run.status).toBe(1);
+      expect(run.rpRuns).toEqual([]);
+      expect(fake.requests).toEqual([]);
+      expect(run.summary).toBe("");
+      expect(run.stderr.split("\n").at(-2)).toBe(
+        `Deploy endpoint failed: the download of the adapter file ${ADAPTER_FILE} from the Hugging Face repository ${ADAPTER_REPO} has SHA-256 ${ADAPTER_SHA256}, not ADAPTER_SHA256 ${pinned} in worker/handler.py; upload the right file to the repository, or pin its SHA-256`,
+      );
+      expect(fs.readdirSync(path.join(deployedWorker, "adapters"))).toEqual([]);
+    });
+  });
+
+  it.each([
+    [{ HF_JIANZHI_ADAPTOR_ID: undefined }, "the repository variable HF_JIANZHI_ADAPTOR_ID"],
+    [{ HF_JIANZHI_LORA_TOKEN: "" }, "the production environment's secret HF_JIANZHI_LORA_TOKEN"],
+    [
+      { HF_JIANZHI_ADAPTOR_ID: "", HF_JIANZHI_LORA_TOKEN: undefined },
+      "the repository variable HF_JIANZHI_ADAPTOR_ID and the production environment's secret HF_JIANZHI_LORA_TOKEN",
+    ],
+  ])("refuses before any request, saying what to set, when %o is missing", async (overrides, toSet) => {
+    const run = await deployEndpoint(overrides);
+
+    expect(run.status).toBe(1);
+    expect(huggingFace.requests).toEqual([]);
+    expect(fake.requests).toEqual([]);
+    expect(run.rpRuns).toEqual([]);
+    expect(run.stderr).toBe(
+      `Deploy endpoint failed: IMAGE_ADAPTER is true in worker/handler.py and adapters/${ADAPTER_FILE} isn't in the Worker folder, so the deploy fetches it from Hugging Face; set ${toSet}, as worker/README.md says\n`,
+    );
+  });
+
+  it("passes the token only to the fetch: never to rp, never to the output or the summary", async () => {
+    const leaky = { FAKE_RP_STDOUT: `token ${TEST_HF_TOKEN}\n`, FAKE_RP_STDERR: `Authorization: Bearer ${TEST_HF_TOKEN}\n` };
+    const runs = [await deployEndpoint(leaky), await deployEndpoint({ ...leaky, DRY_RUN: "false", FAKE_RP_EXIT: "1" })];
+    huggingFace.script({ repo: ADAPTER_REPO, files: { [ADAPTER_FILE]: ADAPTER_BYTES }, answer: 401 });
+    fs.rmSync(path.join(deployedWorker, "adapters"), { recursive: true });
+    runs.push(await deployEndpoint());
+
+    expect(runs.map((run) => run.status)).toEqual([0, 1, 1]);
+    expect(runs[0].rpRuns[0].hfToken).toBeUndefined();
+    expect(runs[0].rpRuns[0].huggingFaceUrlOverride, "the script's own Hugging Face address override").toBeUndefined();
+    expect(runs[0].stderr).toContain("token ***");
+    for (const run of runs) expect(run.stdout + run.stderr + run.summary).not.toContain(TEST_HF_TOKEN);
+  });
+});
+
+describe.each([
+  ["declared off", "false", "`IMAGE_ADAPTER` is not `true`"],
+  ["not declared, as in a commit from before the adapter", null, "the code declares no `IMAGE_ADAPTER`"],
+])("Deploy endpoint with the paper-cut adapter %s", (_how, adapter, why) => {
+  it("fetches nothing and needs neither the variable nor the token", async () => {
+    deployedWorker = workerCopy("deployed-commit-without-adapter", { adapter });
+    fake.script({ endpoints: [LIVE], app: APP_HOLDING_ONLY_THE_LIVE_ENDPOINT });
+
+    const run = await deployEndpoint({ HF_JIANZHI_ADAPTOR_ID: undefined, HF_JIANZHI_LORA_TOKEN: undefined });
+
+    expect(run.status, run.stderr).toBe(0);
+    expect(huggingFace.requests).toEqual([]);
+    expect(run.rpRuns).toHaveLength(1);
+    expect(run.rpRuns[0].adapterFiles).toEqual([]);
+    expect(run.summary).toContain(`| Paper-cut adapter | not included: ${why} |`);
   });
 });

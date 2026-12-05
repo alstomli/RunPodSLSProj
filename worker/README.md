@@ -14,7 +14,10 @@ image; ADR 0009 says why.
   container image and is left out of the upload. `runpod` must not be listed: a deploy copies in
   the `runpod` package of the `rp` command that runs it, so the Worker gets the version in
   `pins.env`, which both ways of deploying install
-- `.runpodignore` an allow-list, so a deploy uploads only `handler.py` and `requirements.txt`
+- `.runpodignore` an allow-list, so a deploy uploads only `handler.py`, `requirements.txt` and
+  the `adapters/` folder
+- `adapters/` the paper-cut adapter's file, when it is in place; git ignores this folder (see
+  [The paper-cut adapter](#the-paper-cut-adapter))
 - `pins.env` the pinned versions as `KEY=value` lines: `RUNPOD_VERSION`, `RUNPOD_RUNTIME_TAG` and
   `PYTHON_VERSION` (the Worker's). CI and the commands below read them from here, so change a pin
   only in this file. The allow-list keeps it out of a deploy's upload
@@ -51,6 +54,60 @@ That skips Runpod's runtime, so how a Job's input becomes arguments and how an `
 result fails the Job are checked only against a deployed Endpoint. For the same reason the
 tests cannot send an input that isn't an object: Runpod's runtime decides what reaches the
 function.
+
+## The paper-cut adapter
+
+The Worker can attach a LoRA adapter, trained by the Owner on FLUX.1-dev, that draws flat red
+traditional Chinese paper-cuts (jianzhi). The environment variable `IMAGE_ADAPTER`, declared with
+the Endpoint's other variables in `@app.queue(...)` from the `IMAGE_ADAPTER` line near the top of
+`handler.py`, switches it:
+
+- `true`: at Worker start, after FLUX.1-dev loads, the Worker checks the file's SHA-256 and
+  attaches the adapter with diffusers' `load_lora_weights` at strength 1.0. It is not fused into
+  FLUX.1-dev's weights. It then applies to every Job on that Worker.
+- `false`, unset or any other value: nothing is attached and the file is not needed; the Worker
+  behaves as it did before the adapter existed.
+
+Either way the Worker logs one line at start, `Paper-cut adapter loaded: <file>` or
+`Paper-cut adapter not loaded: IMAGE_ADAPTER is not true`. To switch, edit the `IMAGE_ADAPTER`
+line and deploy; a change in the console is overwritten by the next deploy.
+
+The file is the checkpoint from training step 1,750, `ADAPTER_FILE` in `handler.py`
+(`jianzhi_flux_v1_000001750.safetensors`, 171,969,360 bytes), with its SHA-256 pinned as
+`ADAPTER_SHA256`. It was trained with ostris ai-toolkit and needs `peft`, which is in
+`requirements.txt`. It is not in git, because the repository is public and the adapter was trained
+on unlicensed scans: the Owner keeps it, and a copy is on the training network volume. A deploy
+with the adapter on must have it at `worker/adapters/<ADAPTER_FILE>`, where git ignores it and the
+allow-list uploads it with the code; Workers never download it. If it is missing, or its SHA-256
+is not the pinned one, the Worker stops at start before taking a Job, with a message naming the
+file and what to check, and Runpod starts another, which fails the same way. Fix the file and
+deploy again, or deploy with `IMAGE_ADAPTER` set to `false`.
+
+### The "jianzhi style" rewrite
+
+The adapter only gives a flat red paper-cut when the prompt reads in the form it was tested with,
+so while it is loaded (the Worker attached it at start; `adapter_loaded` in `handler.py`) the
+Worker rewrites a prompt that contains the phrase "jianzhi style", in any letter case and anywhere
+in the prompt, before the pipeline sees it:
+
+```
+a cat on a sofa, jianzhi style
+-> jianzhi style, red Chinese paper-cut of a cat on a sofa, plain white background
+```
+
+- Every occurrence of the phrase (spaces between its words may be any whitespace, and it must be
+  whole words) is removed, together with a leading "in", "in a", "in an" or "in the" ("a cat in
+  jianzhi style"). The rest is then tidied: runs of spaces become one, a doubled comma where the
+  phrase sat becomes one ("a cat, jianzhi style, on a sofa" gives "a cat, on a sofa"), and
+  spaces, commas, semicolons, colons and a lone full stop left at either end are dropped. The
+  User's own "?", "!", ellipsis or anything else there stays ("what is this?, jianzhi style"
+  keeps its "?").
+- If nothing is left, because the prompt was only the phrase, the pipeline gets `jianzhi style,
+  red Chinese paper-cut, plain white background`.
+- Other prompts, including ones with "paper-cut", "papercut" or "剪纸", go through exactly as the
+  User wrote them (trimmed). So does every prompt when the adapter is not loaded.
+- Only the pipeline gets the rewritten prompt. The Job's result, and so the stored Image, returns
+  the User's own trimmed prompt, and the Worker never logs a prompt, either one.
 
 ## Deploying the Endpoint
 
@@ -92,6 +149,19 @@ One-time setup:
   needs scopes that cover flash deploys: the GraphQL flash operations, templates, Endpoints and
   the upload URL. If a dry run or deploy fails on permissions, widen the key's scopes in the
   Runpod console.
+- The paper-cut adapter's file (see [The paper-cut adapter](#the-paper-cut-adapter)), which git
+  doesn't hold, so the run fetches it from a private Hugging Face model repository:
+  1. On Hugging Face, create a model repository and make it private. Upload the file to its
+     `main` branch at the top level, under its exact `ADAPTER_FILE` name, with the web page's
+     "Upload files" or `hf upload <owner>/<name> <path to the file> <ADAPTER_FILE>`.
+  2. Create a fine-grained Hugging Face access token with only "Read access to contents" of that
+     one repository. It needs nothing else.
+  3. Set the repository variable `HF_JIANZHI_ADAPTOR_ID` to the repository's id, `<owner>/<name>`,
+     and the `production` environment's secret `HF_JIANZHI_LORA_TOKEN` to the token.
+
+  A run whose code declares `IMAGE_ADAPTER` other than `true`, or doesn't declare it (a commit
+  from before the adapter, such as an older one for a rollback), needs neither and fetches
+  nothing.
 
 The run uses the `production` environment and runs one at a time (a second waits). It takes only
 the `worker/` folder from the chosen commit; the deploy script and its checks come from the ref
@@ -99,9 +169,21 @@ the workflow was started from, so a chosen commit can't change them. It installs
 version from the chosen commit's `pins.env`, and runs `web/scripts/deploy-endpoint.mjs` with
 `WORKER_FOLDER` pointing at that commit's `worker/` (without it, the script deploys this folder).
 That script reads
-`APP_NAME`, the App's flash environment (`default` unless `App(...)` names one) and
-`ENDPOINT_NAME` from `handler.py`, then, unless `allow_new_endpoint` is on, refuses before
-deploying when:
+`APP_NAME`, the App's flash environment (`default` unless `App(...)` names one),
+`ENDPOINT_NAME` and the adapter's lines (`IMAGE_ADAPTER`, `ADAPTER_FILE`, `ADAPTER_SHA256`) from
+`handler.py`.
+
+When `IMAGE_ADAPTER` is `true`, it first puts the adapter file at `adapters/<ADAPTER_FILE>` in
+the Worker folder being deployed, so the upload carries it. A file already there with the pinned
+SHA-256 is used as it is. Otherwise it downloads
+`https://huggingface.co/<HF_JIANZHI_ADAPTOR_ID>/resolve/main/<ADAPTER_FILE>` with the token, straight
+to disk (up to 15 minutes), and checks its SHA-256 against `ADAPTER_SHA256`. If the variable or
+the token is missing, the download fails, or the SHA-256 differs, the run stops with one line
+saying what went wrong, before anything is asked of Runpod and before `rp` runs, on a dry run as
+on a real deploy. The token is sent only to `huggingface.co`, not to the file host it redirects
+to; it is kept out of `rp`'s environment and replaced with `***` if it ever appears in the output.
+
+Then, unless `allow_new_endpoint` is on, it refuses before deploying when:
 
 - Runpod has no Endpoint with the id `RUNPOD_ENDPOINT_ID`;
 - the Endpoint with that id isn't named exactly `ENDPOINT_NAME` (flash adds nothing to the name);
@@ -116,11 +198,14 @@ from GraphQL because Runpod's REST API can't show flash environments. It then ru
 folder with `RUNPOD_RUNTIME_TAG` set. After a real deploy it lists the Endpoints again
 (`GET /v2/serverless`) and fails unless the one named `ENDPOINT_NAME` still has the id
 `RUNPOD_ENDPOINT_ID`; it never reads the id from `rp`'s printed table. The summary names the
-commit, the Endpoint and its id, the runtime tag, the `runpod` version, whether the deploy was
+commit, the Endpoint and its id, the runtime tag, the `runpod` version, whether the paper-cut
+adapter was included (and whether it was fetched, replacing a file with the wrong SHA-256 if one
+was there, or already in place), whether the deploy was
 real, and anything `allow_new_endpoint` let through. A failure ends with one line saying what
 went wrong. The key reaches `rp` only through its environment, and any copy of it in `rp`'s
 output is replaced with `***`. Tests send the script's own Runpod reads to a fake with
-`DEPLOY_ENDPOINT_RUNPOD_URL`, which the script keeps out of `rp`'s environment.
+`DEPLOY_ENDPOINT_RUNPOD_URL`, and its download to a fake Hugging Face with
+`DEPLOY_ENDPOINT_HUGGING_FACE_URL`; the script keeps both out of `rp`'s environment.
 
 ### Deploying by hand (fallback)
 
@@ -135,6 +220,13 @@ variable `RUNPOD_ENDPOINT_ID`:
 1. `rp endpoint get <id>` shows an Endpoint named exactly `ENDPOINT_NAME`.
 2. `rp flash env get default` (or the environment `App(...)` names) lists only that Endpoint,
    with that id. Any other Endpoint there would be deleted by the deploy.
+
+If `handler.py` declares `IMAGE_ADAPTER = "true"`, put the adapter file at
+`adapters/<ADAPTER_FILE>` in this folder first: copy the Owner's copy there, or one downloaded
+from the private Hugging Face repository (download it elsewhere and copy only the file, since
+everything in `adapters/` is uploaded). Check its SHA-256
+(`sha256sum`, or `Get-FileHash` in PowerShell) is `ADAPTER_SHA256`; a Worker refuses to start
+with any other. A deploy by hand needs neither the repository variable nor the token.
 
 Then deploy with the pins:
 
@@ -183,6 +275,7 @@ The Endpoint's Logs tab has it too:
 - An exception while generating is logged by Runpod as `Captured Handler Exception`, with the
   Job id, the message and the traceback; the Job's `error` holds the same as JSON.
 - FLUX failing to load at Worker start prints a traceback, and the Worker stops before taking a
-  Job; Runpod starts another.
+  Job; Runpod starts another. A missing or wrong paper-cut adapter file does the same, with a
+  message naming the file.
 
 `handler.py` never logs a prompt.
