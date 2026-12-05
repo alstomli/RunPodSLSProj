@@ -74,8 +74,9 @@ migration and the other database commands are in [`../database/README.md`](../da
 
 - `--fake-runpod`: a demo Runpod that plays every Job through to a generated PNG (queued for 3 s,
   running until 8 s). A prompt containing `fail` ends failed, `error` ends with a Worker error, and
-  `cold` waits 30 s in the queue first, like a Cold start. Without it, Runpod points at a port where
-  nothing listens.
+  `cold` waits 30 s in the queue first, like a Cold start. It also switches Videos on with a second
+  demo Runpod as the Video Endpoint, which uploads `scripts/demo-video.mp4` to each Video's signed
+  upload URL and reports it. Without it, Runpod points at a port where nothing listens and Videos are off.
 - `--port <port>`: another port than 3000.
 - `--prod`: the production build (run `npm run build` first).
 
@@ -88,7 +89,8 @@ Studio at http://127.0.0.1:54323, or the admin API).
 
 `npm run test:smoke` runs one Playwright test in Chromium: sign in, type a prompt, press Generate,
 watch the status change and the Image appear, click Download, and check the file's name
-(`<prompt-slug>_seed<seed>.png`) and that it is a PNG. It starts its own dev server against the
+(`<prompt-slug>_seed<seed>.png`) and that it is a PNG. Another test makes a Video from a finished
+Image, reloads while it runs, and checks the inline player and the downloaded `.mp4`. It starts its own dev server against the
 local Supabase stack (started if it isn't running) and a fake Runpod (`scripts/demo-runpod.mjs`),
 with the Job follower's timer on; the real Endpoint is never called. It takes about 25 s.
 Its server log and results go to `.next-smoke/`.
