@@ -123,6 +123,19 @@ One-time setup:
   needs scopes that cover flash deploys: the GraphQL flash operations, templates, Endpoints and
   the upload URL. If a dry run or deploy fails on permissions, widen the key's scopes in the
   Runpod console.
+- The paper-cut adapter's file (see [The paper-cut adapter](#the-paper-cut-adapter)), which git
+  doesn't hold, so the run fetches it from a private Hugging Face model repository:
+  1. On Hugging Face, create a model repository and make it private. Upload the file to its
+     `main` branch at the top level, under its exact `ADAPTER_FILE` name, with the web page's
+     "Upload files" or `hf upload <owner>/<name> <path to the file> <ADAPTER_FILE>`.
+  2. Create a fine-grained Hugging Face access token with only "Read access to contents" of that
+     one repository. It needs nothing else.
+  3. Set the repository variable `IMAGE_ADAPTER_REPO` to the repository's id, `<owner>/<name>`,
+     and the `production` environment's secret `HF_ADAPTER_TOKEN` to the token.
+
+  A run whose code declares `IMAGE_ADAPTER` other than `true`, or doesn't declare it (a commit
+  from before the adapter, such as an older one for a rollback), needs neither and fetches
+  nothing.
 
 The run uses the `production` environment and runs one at a time (a second waits). It takes only
 the `worker/` folder from the chosen commit; the deploy script and its checks come from the ref
@@ -130,9 +143,21 @@ the workflow was started from, so a chosen commit can't change them. It installs
 version from the chosen commit's `pins.env`, and runs `web/scripts/deploy-endpoint.mjs` with
 `WORKER_FOLDER` pointing at that commit's `worker/` (without it, the script deploys this folder).
 That script reads
-`APP_NAME`, the App's flash environment (`default` unless `App(...)` names one) and
-`ENDPOINT_NAME` from `handler.py`, then, unless `allow_new_endpoint` is on, refuses before
-deploying when:
+`APP_NAME`, the App's flash environment (`default` unless `App(...)` names one),
+`ENDPOINT_NAME` and the adapter's lines (`IMAGE_ADAPTER`, `ADAPTER_FILE`, `ADAPTER_SHA256`) from
+`handler.py`.
+
+When `IMAGE_ADAPTER` is `true`, it first puts the adapter file at `adapters/<ADAPTER_FILE>` in
+the Worker folder being deployed, so the upload carries it. A file already there with the pinned
+SHA-256 is used as it is. Otherwise it downloads
+`https://huggingface.co/<IMAGE_ADAPTER_REPO>/resolve/main/<ADAPTER_FILE>` with the token, straight
+to disk (up to 15 minutes), and checks its SHA-256 against `ADAPTER_SHA256`. If the variable or
+the token is missing, the download fails, or the SHA-256 differs, the run stops with one line
+saying what went wrong, before anything is asked of Runpod and before `rp` runs, on a dry run as
+on a real deploy. The token is sent only to `huggingface.co`, not to the file host it redirects
+to; it is kept out of `rp`'s environment and replaced with `***` if it ever appears in the output.
+
+Then, unless `allow_new_endpoint` is on, it refuses before deploying when:
 
 - Runpod has no Endpoint with the id `RUNPOD_ENDPOINT_ID`;
 - the Endpoint with that id isn't named exactly `ENDPOINT_NAME` (flash adds nothing to the name);
@@ -147,11 +172,13 @@ from GraphQL because Runpod's REST API can't show flash environments. It then ru
 folder with `RUNPOD_RUNTIME_TAG` set. After a real deploy it lists the Endpoints again
 (`GET /v2/serverless`) and fails unless the one named `ENDPOINT_NAME` still has the id
 `RUNPOD_ENDPOINT_ID`; it never reads the id from `rp`'s printed table. The summary names the
-commit, the Endpoint and its id, the runtime tag, the `runpod` version, whether the deploy was
+commit, the Endpoint and its id, the runtime tag, the `runpod` version, whether the paper-cut
+adapter was included (and whether it was fetched or already in place), whether the deploy was
 real, and anything `allow_new_endpoint` let through. A failure ends with one line saying what
 went wrong. The key reaches `rp` only through its environment, and any copy of it in `rp`'s
 output is replaced with `***`. Tests send the script's own Runpod reads to a fake with
-`DEPLOY_ENDPOINT_RUNPOD_URL`, which the script keeps out of `rp`'s environment.
+`DEPLOY_ENDPOINT_RUNPOD_URL`, and its download to a fake Hugging Face with
+`DEPLOY_ENDPOINT_HUGGING_FACE_URL`; the script keeps both out of `rp`'s environment.
 
 ### Deploying by hand (fallback)
 
@@ -166,6 +193,13 @@ variable `RUNPOD_ENDPOINT_ID`:
 1. `rp endpoint get <id>` shows an Endpoint named exactly `ENDPOINT_NAME`.
 2. `rp flash env get default` (or the environment `App(...)` names) lists only that Endpoint,
    with that id. Any other Endpoint there would be deleted by the deploy.
+
+If `handler.py` declares `IMAGE_ADAPTER = "true"`, put the adapter file at
+`adapters/<ADAPTER_FILE>` in this folder first: copy the Owner's copy there, or one downloaded
+from the private Hugging Face repository (download it elsewhere and copy only the file, since
+everything in `adapters/` is uploaded). Check its SHA-256
+(`sha256sum`, or `Get-FileHash` in PowerShell) is `ADAPTER_SHA256`; a Worker refuses to start
+with any other. A deploy by hand needs neither the repository variable nor the token.
 
 Then deploy with the pins:
 
