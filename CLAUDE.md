@@ -22,7 +22,7 @@ Before running, testing or writing code in `web/`, read `docs/agents/web-dev.md`
 
 ### Worker
 
-The Worker (handler, image definition, requirements, tests) lives in `worker/`. Before running or testing it, read `worker/README.md`.
+The Image Endpoint's Worker (handler, requirements, pins, tests) lives in `worker/`, and the Video Endpoint's, a separate flash App, in `video-worker/`. Before running or testing either, read its folder's `README.md`.
 
 ### Database
 
