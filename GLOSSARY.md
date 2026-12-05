@@ -12,6 +12,10 @@ _Avoid_: Server, pod
 Our own Runpod Serverless deployment, which receives jobs and owns the workers that run them.
 _Avoid_: API, service
 
+**Endpoint deploy**:
+Sending our code and the Endpoint's settings to Runpod, which creates or updates the Endpoint.
+_Avoid_: Worker deploy, release
+
 **Public Endpoint**:
 A FLUX.1-dev deployment run by Runpod and shared by its customers. It is not part of this project.
 _Avoid_: Endpoint (unqualified)

@@ -13,6 +13,7 @@ A change is **breaking** when something that worked before the merge behaves dif
 - **API:** a route's new status codes, response fields, required inputs or removed paths.
 - **Start-up and configuration:** a new or changed environment variable, a new start-up check that can stop the server, a new use of the service key.
 - **Deploy order:** code that fails until a migration or a hosted setting is applied. Name the order under **Merge Danger**.
+  A pull request that changes `handler.py` names under **Merge Danger** which deploy goes first: looser limits, the Endpoint first; stricter limits, the web app first.
 - **Behaviour Users notice:** new limits, removed features, changed wording they rely on, and whether the Owner is affected too.
 
 Each entry says what changes, who is affected, and whether it can be undone.
