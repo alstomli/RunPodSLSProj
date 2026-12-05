@@ -15,30 +15,39 @@ import {
   type VideoRow,
 } from "@/lib/videos";
 
+const ENDED_VIDEOS_FORGOTTEN_PER_REQUEST = 10;
+
+function isNewer(row: VideoRow, than: VideoRow) {
+  return Date.parse(row.created_at) > Date.parse(than.created_at);
+}
+
 export async function GET(request: NextRequest) {
   if (!videosOn()) return videosOff();
   const session = await requestSession(request);
   if (!session.user) return session.respond(notSignedIn());
 
-  const newest = async (statuses: readonly string[]) => {
+  const newestFirst = async (statuses: readonly string[], limit: number) => {
     const { data, error } = await session.supabase
       .from(VIDEOS_TABLE)
       .select()
       .in("status", statuses)
       .order("created_at", { ascending: false })
       .order("id", { ascending: false })
-      .limit(1)
-      .maybeSingle<VideoRow>();
+      .limit(limit)
+      .overrideTypes<VideoRow[], { merge: false }>();
     if (error) throw new Error(`Couldn't find the current Video: ${error.message}`);
     return data;
   };
+  const newest = async (statuses: readonly string[]) => (await newestFirst(statuses, 1)).at(0) ?? null;
   try {
-    const [unfinished, completed, ended, allowance] = await Promise.all([
+    const [unfinished, completed, endedRows, allowance] = await Promise.all([
       newest(UNFINISHED_STATUSES),
       newest(["completed"]),
-      newest(ENDED_STATUSES),
+      newestFirst(ENDED_STATUSES, ENDED_VIDEOS_FORGOTTEN_PER_REQUEST),
       videoAllowance(session.supabase, config().videoLimits),
     ]);
+    const newestEnded = endedRows.at(0);
+    const ended = newestEnded && (!completed || isNewer(newestEnded, completed)) ? newestEnded : null;
     const now = Date.now();
     const body: CurrentVideos = {
       unfinished: unfinished ? toVideoView(unfinished, now) : null,
@@ -46,7 +55,7 @@ export async function GET(request: NextRequest) {
       ended: ended ? toVideoView(ended, now) : null,
       allowance,
     };
-    if (ended) await forgetIfEnded(ended);
+    for (const row of endedRows) await forgetIfEnded(row);
     return session.respond(NextResponse.json(body));
   } catch (error) {
     console.error(errorMessage(error));

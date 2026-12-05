@@ -337,6 +337,36 @@ describe("the User's current Video", () => {
     });
     expect((await new Browser().get("/api/videos/current")).status).toBe(401);
   });
+
+  it("doesn't show a failure older than the User's completed Video, and forgets it", async () => {
+    const { browser, image, video: failed, step } = await userWithVideo();
+    videoEndpoint.script({ statuses: [status("FAILED", { error: "CUDA out of memory" })] });
+    await step();
+    const next = await anotherVideo(browser, image.id);
+    await next.playTheWorker();
+    videoEndpoint.script({ statuses: [videoCompleted(next.video.seed)] });
+    await step();
+
+    expect(await (await browser.get("/api/videos/current")).json()).toMatchObject({
+      unfinished: null,
+      completed: { id: next.video.id },
+      ended: null,
+    });
+    expect((await browser.get(`/api/videos/${failed.id}`)).status, "the older failure is forgotten unseen").toBe(404);
+  });
+
+  it("shows only the newest of several unseen failures, once, and forgets the older ones", async () => {
+    const { browser, image, video: first, step } = await userWithVideo();
+    videoEndpoint.script({ statuses: [status("FAILED", { error: "first" })] });
+    await step();
+    const second = await anotherVideo(browser, image.id);
+    videoEndpoint.script({ statuses: [status("FAILED", { error: "second" })] });
+    await step();
+
+    expect((await (await browser.get("/api/videos/current")).json()).ended).toMatchObject({ id: second.video.id, error: "second" });
+    expect((await (await browser.get("/api/videos/current")).json()).ended).toBeNull();
+    expect((await browser.get(`/api/videos/${first.id}`)).status).toBe(404);
+  });
 });
 
 async function anotherVideo(browser: Browser, sourceImageId: string, prompt = "the tide goes out") {
