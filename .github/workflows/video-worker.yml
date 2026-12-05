@@ -1,0 +1,57 @@
+name: Video Worker
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      run_check: ${{ steps.filter.outputs.run_check }}
+    steps:
+      - name: Find whether anything in the Video Worker's folder or this workflow changed (if the file list can't be read, run the tests)
+        id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILES_URL: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
+        run: |
+          if ! files=$(gh api --paginate "$FILES_URL" --jq '.[].filename'); then
+            echo "run_check=true" >> "$GITHUB_OUTPUT"
+          elif grep -qE '^(video-worker/|\.github/workflows/video-worker\.yml$)' <<< "$files"; then
+            echo "run_check=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run_check=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  check-video-worker:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.run_check != 'false') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: video-worker-check-${{ github.ref }}
+      cancel-in-progress: true
+    defaults:
+      run:
+        working-directory: video-worker
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Install CPU PyTorch from PyTorch's index, then the rest from PyPI (one index for all would also take an outdated certifi from PyTorch's), with the versions in pins.env and PyAV's from requirements.txt
+        run: |
+          set -a
+          . ./pins.env
+          set +a
+          uv venv --python "$PYTHON_VERSION"
+          uv pip install --index-url https://download.pytorch.org/whl/cpu torch
+          uv pip install pillow numpy cryptography "runpod==$RUNPOD_VERSION" "$(grep '^av==' requirements.txt)"
+
+      - name: Run the Video Worker's unit tests
+        run: .venv/bin/python -m unittest test_handler
