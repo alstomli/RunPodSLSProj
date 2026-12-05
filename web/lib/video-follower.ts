@@ -7,7 +7,7 @@ import { recordJobFinished, recordJobTimes, type FailureReason, type JobTimes } 
 import type { RetentionOptions } from "./retention";
 import { RESULT_EXPIRED_ON_RUNPOD, runpodClient, type Runpod, type RunpodJob, type RunpodStatus } from "./runpod";
 import { errorMessage, field } from "./utils/unknown";
-import { videoFilePath, VIDEOS_BUCKET, VIDEOS_TABLE, type VideoRow } from "./videos";
+import { deleteVideo, videoFilePath, VIDEOS_BUCKET, VIDEOS_TABLE, type VideoRow } from "./videos";
 
 export const VIDEO_NOT_UPLOADED = "The Worker finished, but the Video never arrived in Storage (its upload failed).";
 
@@ -32,7 +32,39 @@ export async function followPendingVideos(service: SupabaseClient, options: Rete
       console.error(`Job follower: Video ${row.id} (Runpod Job ${row.runpod_job_id}): ${errorMessage(error)}`);
     }
   }
+  if (!(await deleteReplacedVideos(service, options))) everyVideoFollowed = false;
   return everyVideoFollowed;
+}
+
+// A User keeps one Video (ADR 0010): once a new Video is completed, every older completed Video of theirs is
+// deleted, file first, then row. This runs on every pass, not only right after a Video completes, so a
+// follower that stopped between the two steps finishes the job next time, and two passes at once are harmless.
+async function deleteReplacedVideos(service: SupabaseClient, { userId }: RetentionOptions): Promise<boolean> {
+  let query = service
+    .from(VIDEOS_TABLE)
+    .select("id, user_id")
+    .eq("status", "completed")
+    .order("user_id", { ascending: true })
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(1000);
+  if (userId) query = query.eq("user_id", userId);
+  type Completed = Pick<VideoRow, "id" | "user_id">;
+  const { data, error } = await query.overrideTypes<Completed[], { merge: false }>();
+  if (error) {
+    console.error(`Job follower: couldn't list completed Videos: ${error.message}`);
+    return false;
+  }
+  let everyOneDeleted = true;
+  const usersSeen = new Set<string>();
+  for (const row of data) {
+    if (!usersSeen.has(row.user_id)) {
+      usersSeen.add(row.user_id); // their newest completed Video, which they keep
+      continue;
+    }
+    if (!(await deleteVideo(service, row, ["completed"]))) everyOneDeleted = false;
+  }
+  return everyOneDeleted;
 }
 
 async function listUnfinishedVideos(service: SupabaseClient, { userId }: RetentionOptions): Promise<VideoRow[]> {

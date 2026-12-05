@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { downloadFileName } from "@/lib/download-name";
 import { isFinished, STATUS_LABELS } from "@/lib/image-view";
 import { videoFileUrl, type VideoView } from "@/lib/video-view";
@@ -22,7 +22,12 @@ export function YourVideo() {
     let stopped = false;
     const timer = setTimeout(async () => {
       const result = await callApi<VideoView>(`/api/videos/${unfinished.id}`, { error: "" });
-      if (!stopped) videoChanged(result.ok ? result.body : { ...unfinished });
+      if (stopped) return;
+      // A server answer that isn't the Video (say it was cancelled and forgotten in another tab) means the
+      // panel is out of date: load it again. With no answer at all, poll again.
+      if (result.ok) videoChanged(result.body);
+      else if (result.body) void loadVideos();
+      else videoChanged({ ...unfinished });
     }, POLL_MS);
     return () => {
       stopped = true;
@@ -36,7 +41,10 @@ export function YourVideo() {
   return (
     <section aria-labelledby="your-video-heading" style={{ display: "grid", gap: 8 }}>
       <h2 id="your-video-heading">Your Video</h2>
-      <VideoStatus video={newest} />
+      <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+        <VideoStatus video={newest} />
+        {unfinished && <CancelButton key={unfinished.id} videoId={unfinished.id} />}
+      </div>
       {ended && (
         <p className={ended.status === "failed" ? "error" : "muted"} data-testid="video-error">
           {ended.status === "failed" ? `Your new Video failed: ${ended.error ?? "no reason was given."}` : "Your new Video was cancelled."}
@@ -86,5 +94,40 @@ function VideoStatus({ video }: { video: VideoView }) {
         {finished ? "took" : "elapsed"} <span data-testid="elapsed">{formatElapsed(elapsed)}</span>
       </span>
     </p>
+  );
+}
+
+function CancelButton({ videoId }: { videoId: string }) {
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function cancel() {
+    setSending(true);
+    setError(null);
+    const result = await callApi<VideoView>(`/api/videos/${videoId}/cancel`, {
+      method: "POST",
+      error: "Couldn't cancel the Video. Try again.",
+    });
+    setSending(false);
+    if (result.ok) videoChanged(result.body);
+    else setError(result.error);
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={cancel}
+        disabled={sending}
+        style={{ background: "transparent", color: "var(--foreground)", borderColor: "var(--border)" }}
+      >
+        {sending ? "Cancelling…" : "Cancel"}
+      </button>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+    </>
   );
 }

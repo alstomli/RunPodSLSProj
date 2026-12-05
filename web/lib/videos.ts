@@ -4,7 +4,8 @@ import { NextResponse } from "next/server";
 import { config } from "./config";
 import { isImageId } from "./images";
 import type { RequestSession } from "./session";
-import { trustedJson } from "./utils/unknown";
+import { serviceClient } from "./service-client";
+import { isOneOf, trustedJson } from "./utils/unknown";
 import { VIDEOS_OFF, type VideoStatus, type VideoView } from "./video-view";
 
 export const VIDEOS_TABLE = "videos";
@@ -82,4 +83,32 @@ export function toVideoView(row: VideoRow, now = Date.now()): VideoView {
     finishedAt: row.finished_at,
     elapsedSeconds: Math.max(0, Math.round((end - created) / 1000)),
   };
+}
+
+export const ENDED_STATUSES = ["failed", "cancelled"] as const satisfies readonly VideoStatus[];
+
+// A failed or cancelled Video is shown to its User once (ADR 0010): once a response has carried it in that
+// final state, it is deleted with the service key, so the panel goes back to the User's last good Video.
+export async function forgetIfEnded(row: VideoRow) {
+  if (isOneOf(ENDED_STATUSES, row.status)) await deleteVideo(serviceClient(), row, ENDED_STATUSES);
+}
+
+// Deletes a Video's file, then its row while it still has one of the given statuses. Returns false when either
+// step failed; a file that is already gone isn't a failure, so a second delete finishes what the first began.
+export async function deleteVideo(
+  service: SupabaseClient,
+  row: Pick<VideoRow, "id" | "user_id">,
+  statuses: readonly VideoRow["status"][],
+): Promise<boolean> {
+  const removed = await service.storage.from(VIDEOS_BUCKET).remove([videoFilePath(row.user_id, row.id)]);
+  if (removed.error) {
+    console.error(`Couldn't delete the file of Video ${row.id}: ${removed.error.message}`);
+    return false;
+  }
+  const deleted = await service.from(VIDEOS_TABLE).delete().eq("id", row.id).in("status", statuses);
+  if (deleted.error) {
+    console.error(`Couldn't delete Video ${row.id}: ${deleted.error.message}`);
+    return false;
+  }
+  return true;
 }

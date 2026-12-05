@@ -23,6 +23,7 @@ export type VideoView = {
   elapsedSeconds: number;
 };
 
-export type CurrentVideos = { unfinished: VideoView | null; completed: VideoView | null };
+// `ended` is a new Video that failed or was cancelled, sent once: the server forgets it after this response.
+export type CurrentVideos = { unfinished: VideoView | null; completed: VideoView | null; ended: VideoView | null };
 
 export const VIDEOS_OFF = "Videos are off on this site.";
