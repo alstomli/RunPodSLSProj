@@ -12,6 +12,7 @@ import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
 # Must be set before any Hugging Face library is imported.
 os.environ["HF_HUB_OFFLINE"] = "1"
@@ -22,6 +23,7 @@ import runpod
 MODEL_ID = "Wan-AI/Wan2.2-TI2V-5B-Diffusers"
 APP_NAME = "wan-video-worker"
 ENDPOINT_NAME = "wan22_ti2v_video_worker"
+CACHE_ROOT = Path("/runpod-volume/huggingface-cache/hub")
 
 FRAMES = 121
 FPS = 24
@@ -53,6 +55,43 @@ MAX_AREA = 1280 * 704
 SIZE_STEP = 32
 
 pipe = None
+
+
+def resolve_snapshot(model_id=MODEL_ID, cache_root=CACHE_ROOT):
+    """Find the cached model folder, or raise RuntimeError."""
+    model_dir = Path(cache_root) / f"models--{model_id.replace('/', '--')}"
+    ref = model_dir / "refs" / "main"
+    if ref.is_file():
+        snapshot = model_dir / "snapshots" / ref.read_text().strip()
+        if (snapshot / "model_index.json").is_file():
+            return snapshot
+    for snapshot in sorted(model_dir.glob("snapshots/*")):
+        if (snapshot / "model_index.json").is_file():
+            return snapshot
+    raise RuntimeError(
+        f"{model_id} is not in {cache_root}. Check the queue function's model= "
+        "and that the Runpod secret hf_token holds a Hugging Face token with access."
+    )
+
+
+def load_pipeline():
+    snapshot = resolve_snapshot()
+
+    import torch
+    from diffusers import AutoencoderKLWan, WanImageToVideoPipeline
+
+    print(f"Loading {MODEL_ID} from {snapshot}")
+    # The model's repository names the text-to-video WanPipeline; the image-to-video one loads
+    # the same weights and, with the expand_timesteps its model_index.json sets, takes the
+    # Source Image as the first frame. The VAE runs in float32, as the model card's example does.
+    vae = AutoencoderKLWan.from_pretrained(
+        snapshot, subfolder="vae", torch_dtype=torch.float32, local_files_only=True
+    )
+    loaded = WanImageToVideoPipeline.from_pretrained(
+        snapshot, vae=vae, torch_dtype=torch.bfloat16, local_files_only=True
+    ).to("cuda")
+    print(f"Model loaded: {torch.cuda.memory_allocated() / 1e9:.1f} GB on GPU")
+    return loaded
 
 
 def video_size(width, height):
@@ -246,3 +285,9 @@ def generate_video(**job_input):
         "width": width, "height": height, "frames": FRAMES, "fps": FPS,
         "seed": settings["seed"], "prompt": settings["prompt"], "size_bytes": len(video),
     }
+
+
+@generate_video.init
+def start_worker():
+    global pipe
+    pipe = load_pipeline()

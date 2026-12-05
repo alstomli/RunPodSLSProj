@@ -374,6 +374,53 @@ class JobTests(unittest.TestCase):
         self.assertGreater(bits_per_second, 10_000_000)
 
 
+class StartupTests(unittest.TestCase):
+    """Finding the cached model cannot be reached through a Job."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.model = self.root / "models--Wan-AI--Wan2.2-TI2V-5B-Diffusers"
+
+    def add_snapshot(self, name, complete=True):
+        folder = self.model / "snapshots" / name
+        folder.mkdir(parents=True)
+        if complete:
+            (folder / "model_index.json").write_text("{}")
+
+    def set_main(self, name):
+        (self.model / "refs").mkdir(parents=True)
+        (self.model / "refs" / "main").write_text(f"{name}\n")
+
+    def resolve(self):
+        return handler.resolve_snapshot(cache_root=self.root).name
+
+    def test_prefers_the_main_reference(self):
+        self.add_snapshot("aaa")
+        self.add_snapshot("bbb")
+        self.set_main("bbb")
+        self.assertEqual(self.resolve(), "bbb")
+
+    def test_falls_back_to_the_first_usable_snapshot(self):
+        self.add_snapshot("aaa", complete=False)
+        self.add_snapshot("bbb")
+        self.set_main("gone")
+        self.assertEqual(self.resolve(), "bbb")
+
+    def test_missing_model_says_what_to_check(self):
+        with self.assertRaisesRegex(RuntimeError, "model=.*hf_token"):
+            self.resolve()
+
+    def test_the_init_hook_loads_the_pipeline_once_for_the_worker(self):
+        loaded = FakePipeline()
+        with mock.patch.object(handler, "load_pipeline", return_value=loaded) as load, \
+                mock.patch.object(handler, "pipe", None):
+            handler.start_worker()
+            self.assertIs(handler.pipe, loaded)
+        load.assert_called_once_with()
+
+
 class EndpointTests(unittest.TestCase):
     """The Video Endpoint's settings, which a deploy sends to Runpod from the decorator."""
 
