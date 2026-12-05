@@ -99,7 +99,9 @@ a cat on a sofa, jianzhi style
   whole words) is removed, together with a leading "in", "in a", "in an" or "in the" ("a cat in
   jianzhi style"). The rest is then tidied: runs of spaces become one, a doubled comma where the
   phrase sat becomes one ("a cat, jianzhi style, on a sofa" gives "a cat, on a sofa"), and
-  commas, semicolons, colons, hyphens and sentence punctuation left at either end are dropped.
+  spaces, commas, semicolons, colons and a lone full stop left at either end are dropped. The
+  User's own "?", "!", ellipsis or anything else there stays ("what is this?, jianzhi style"
+  keeps its "?").
 - If nothing is left, because the prompt was only the phrase, the pipeline gets `jianzhi style,
   red Chinese paper-cut, plain white background`.
 - Other prompts, including ones with "paper-cut", "papercut" or "剪纸", go through exactly as the

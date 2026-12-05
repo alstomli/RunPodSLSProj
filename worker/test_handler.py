@@ -191,6 +191,20 @@ class RewriteTests(JobTests):
             "jianzhi style, red Chinese paper-cut of a cat, on a sofa, plain white background",
         )
 
+    def test_the_users_own_punctuation_at_either_end_is_kept(self):
+        for prompt, subject in (
+            ("what is this?, jianzhi style", "what is this?"),
+            ("a cat!, jianzhi style", "a cat!"),
+            ("a cat... jianzhi style", "a cat..."),
+            ("jianzhi style, ...a cat", "...a cat"),
+            ("jianzhi style, -a cat-", "-a cat-"),
+        ):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(
+                    self.sent(prompt),
+                    f"jianzhi style, red Chinese paper-cut of {subject}, plain white background",
+                )
+
     def test_the_phrase_twice_is_removed_both_times(self):
         self.assertEqual(
             self.sent("jianzhi style, a cat, jianzhi style"),

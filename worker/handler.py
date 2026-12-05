@@ -44,6 +44,10 @@ adapter_loaded = False
 
 # "jianzhi style", with the "in", "in a" or "in the" that may lead it ("a cat in jianzhi style").
 TRIGGER = re.compile(r"(?:\bin\s+(?:(?:a|an|the)\s+)?)?\bjianzhi\s+style\b", re.IGNORECASE)
+# What removing the phrase can leave at either end: spaces, commas, semicolons, colons and a lone
+# full stop (", plain white background" takes their place). An ellipsis, "?", "!" or anything
+# else there is the User's own and stays.
+LEFT_AT_ENDS = re.compile(r"^(?:[ ,;:]|\.(?!\.))+|(?:[ ,;:]|(?<!\.)\.)+$")
 
 
 def _integer(job_input, name, default, low, high):
@@ -99,7 +103,7 @@ def rewrite_prompt(prompt):
     rest = re.sub(r"\s+", " ", rest)
     rest = re.sub(r"\s+([,;.!?])", r"\1", rest)
     rest = re.sub(r"([,;])(?:\s*[,;])+", r"\1", rest)  # a doubled comma where the phrase sat
-    rest = rest.strip(" ,;:.!?-")  # separators left at either end, which ", plain white..." replaces
+    rest = LEFT_AT_ENDS.sub("", rest)
     subject = f" of {rest}" if rest else ""
     return f"jianzhi style, red Chinese paper-cut{subject}, plain white background"
 
