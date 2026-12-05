@@ -36,7 +36,7 @@ export async function POST(request: NextRequest) {
     return couldNotSave();
   }
   if (!check.allowed) {
-    recordJobRefused(session.user.id, check.limit);
+    recordJobRefused("image", session.user.id, check.limit);
     return session.respond(
       NextResponse.json(
         { error: refusalMessage(check.limit, jobLimits), limit: check.limit, retryAt: check.retryAt },
@@ -48,7 +48,7 @@ export async function POST(request: NextRequest) {
   const stillUnsent = (client: SupabaseClient, changes: Partial<ImageRow>) =>
     client.from(IMAGES_TABLE).update(changes).eq("id", id).eq("status", "pending").is("runpod_job_id", null);
 
-  const runpod = runpodClient();
+  const runpod = runpodClient("image");
   let runpodJobId: string;
   try {
     runpodJobId = await runpod.submit(settings);

@@ -5,9 +5,7 @@ export type Config = {
   supabaseUrl: string;
   supabaseAnonKey: string;
   supabaseServiceRoleKey: string;
-  runpodApiKey: string;
-  runpodEndpointId: string;
-  runpodApiBase: string;
+  runpodEndpoints: { image: RunpodEndpoint; video: RunpodEndpoint | null };
   jobFollowerTimer: boolean;
   stopSignalsLeftToTheApp: boolean;
   jobLimits: JobLimits;
@@ -15,6 +13,12 @@ export type Config = {
 };
 
 export type MetricsConfig = { pushIntervalMs: number };
+
+export const ENDPOINT_NAMES = ["image", "video"] as const;
+
+export type EndpointName = (typeof ENDPOINT_NAMES)[number];
+
+export type RunpodEndpoint = { name: EndpointName; id: string; apiKey: string; apiBase: string };
 
 export const GRAFANA_CLOUD_VARIABLES = ["OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_HEADERS"] as const;
 
@@ -30,21 +34,28 @@ const V1_ENDPOINT = { key: "RUNPOD_API_KEY", id: "RUNPOD_ENDPOINT_ID", base: "RU
 
 const V2_ENDPOINT = { key: "RUNPOD_API_KEY_V2", id: "RUNPOD_ENDPOINT_ID_V2", base: "RUNPOD_API_BASE_V2" } as const;
 
+const VIDEO_ENDPOINT = { key: "RUNPOD_VIDEO_API_KEY", id: "RUNPOD_VIDEO_ENDPOINT_ID", base: "RUNPOD_VIDEO_API_BASE" } as const;
+
+type EndpointVariables = { key: string; id: string; base: string };
+
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
-  const endpoint = chosenEndpoint(env);
-  const missing = [...REQUIRED, endpoint.key, endpoint.id].filter((name) => !env[name]?.trim());
+  const image = chosenEndpoint(env);
+  const video = env[VIDEO_ENDPOINT.id]?.trim() ? VIDEO_ENDPOINT : null;
+  const missing = [...REQUIRED, image.key, image.id, ...(video ? [video.key] : [])].filter((name) => !env[name]?.trim());
   if (missing.length) {
     throw new Error(`Missing environment variable(s): ${missing.join(", ")}`);
   }
   const value = (name: string) => env[name]!.trim();
-  const endpointId = value(endpoint.id);
+  const endpoint = (name: EndpointName, variables: EndpointVariables): RunpodEndpoint => {
+    const id = value(variables.id);
+    const apiBase = env[variables.base]?.trim() || `https://api.runpod.ai/v2/${id}`;
+    return { name, id, apiKey: value(variables.key), apiBase: apiBase.replace(/\/+$/, "") };
+  };
   return {
     supabaseUrl: value("SUPABASE_URL"),
     supabaseAnonKey: value("SUPABASE_ANON_KEY"),
     supabaseServiceRoleKey: value("SUPABASE_SERVICE_ROLE_KEY"),
-    runpodApiKey: value(endpoint.key),
-    runpodEndpointId: endpointId,
-    runpodApiBase: (env[endpoint.base]?.trim() || `https://api.runpod.ai/v2/${endpointId}`).replace(/\/+$/, ""),
+    runpodEndpoints: { image: endpoint("image", image), video: video && endpoint("video", video) },
     jobFollowerTimer: env.JOB_FOLLOWER?.trim().toLowerCase() !== "off",
     stopSignalsLeftToTheApp: Boolean(env.NEXT_MANUAL_SIG_HANDLE),
     jobLimits: {

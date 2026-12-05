@@ -18,7 +18,7 @@ describe("a clean shutdown", () => {
   it("makes one last push before it finishes, and nothing is recorded after it", async () => {
     const userId = randomUUID();
     const finished = () => grafana.counter(JOBS_FINISHED, { "user.id": userId });
-    recordJobFinished(userId, "completed");
+    recordJobFinished("image", userId, "completed");
 
     await stopMetrics();
 
@@ -26,7 +26,7 @@ describe("a clean shutdown", () => {
     const thisCopy = grafana.pushes.find((push) => push.text.includes(userId))?.instanceId;
     const pushesFromThisCopy = () => grafana.pushes.filter((push) => push.instanceId === thisCopy).length;
     const pushesAtStop = pushesFromThisCopy();
-    expect(() => recordJobFinished(userId, "completed")).not.toThrow();
+    expect(() => recordJobFinished("image", userId, "completed")).not.toThrow();
     await stopMetrics();
     await new Promise((resolve) => setTimeout(resolve, 1000));
     expect(pushesFromThisCopy(), "no push after the stop; the test server is another copy and goes on pushing").toBe(pushesAtStop);

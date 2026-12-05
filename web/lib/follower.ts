@@ -38,7 +38,7 @@ async function followPendingJobs(options: ProcessOptions): Promise<boolean> {
   await pruneCountedJobs(service, options);
 
   const rows = await listUnfinishedJobs(service, options);
-  const runpod = runpodClient();
+  const runpod = runpodClient("image");
   let everyJobFollowed = true;
   for (const row of rows) {
     try {
@@ -89,7 +89,7 @@ async function failJobsThatNeverReachedRunpod(service: SupabaseClient, { userId,
     console.error(`Job follower: couldn't fail Jobs that never reached Runpod: ${error.message}`);
     return;
   }
-  for (const row of failedByThisRun) recordJobFinished(row.user_id, "failed", "never_reached_runpod");
+  for (const row of failedByThisRun) recordJobFinished("image", row.user_id, "failed", "never_reached_runpod");
 }
 
 type Outcome =
@@ -130,7 +130,7 @@ async function followJob(service: SupabaseClient, runpod: Runpod, row: ImageRow)
     outcome = OUTCOMES[job.status](job);
     times = { waitSeconds: job.waitSeconds, runSeconds: job.runSeconds };
   }
-  if (await record(service, row, outcome)) recordJobTimes(times);
+  if (await record(service, row, outcome)) recordJobTimes("image", times);
 }
 
 async function record(service: SupabaseClient, row: ImageRow, outcome: Outcome): Promise<boolean> {
@@ -148,19 +148,19 @@ async function record(service: SupabaseClient, row: ImageRow, outcome: Outcome):
       if (upload.error) throw new Error(`Couldn't store the PNG: ${upload.error.message}`);
       const changes = { status: "completed", file_path: path, error: null, finished_at: finishedAt() } as const;
       if (!(await updateUnfinished(service, row, changes))) return false;
-      recordJobFinished(row.user_id, "completed");
+      recordJobFinished("image", row.user_id, "completed");
       return true;
     }
     case "failed": {
       const changes = { status: outcome.status, error: outcome.reason, finished_at: finishedAt() };
       if (!(await updateUnfinished(service, row, changes))) return false;
-      recordJobFinished(row.user_id, "failed", outcome.failureReason);
+      recordJobFinished("image", row.user_id, "failed", outcome.failureReason);
       return true;
     }
     case "cancelled": {
       const changes = { status: outcome.status, error: outcome.reason, finished_at: finishedAt() };
       if (!(await updateUnfinished(service, row, changes))) return false;
-      recordJobFinished(row.user_id, "cancelled");
+      recordJobFinished("image", row.user_id, "cancelled");
       return true;
     }
   }
