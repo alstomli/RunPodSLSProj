@@ -319,7 +319,7 @@ describe("starting a Video", () => {
 describe("the User's current Video", () => {
   it("shows the unfinished Video while it runs and the completed one once it finishes, surviving a reload", async () => {
     const { browser } = await signedIn();
-    expect(await (await browser.get("/api/videos/current")).json()).toEqual({ unfinished: null, completed: null });
+    expect(await (await browser.get("/api/videos/current")).json()).toMatchObject({ unfinished: null, completed: null });
 
     const { browser: own, video, playTheWorker, step } = await userWithVideo();
     expect(await (await own.get("/api/videos/current")).json()).toMatchObject({
@@ -413,6 +413,8 @@ describe("what a User's own session can do", () => {
       source_image_id: image.id,
       prompt: "stolen",
       seed: 1,
+      user_limit: 3,
+      site_limit: 30,
     });
     expect(data).toEqual({ allowed: false, reason: "source_image" });
   });

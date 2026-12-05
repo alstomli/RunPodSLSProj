@@ -61,6 +61,7 @@ export default async function setup(project: TestProject) {
     RUNPOD_API_BASE: UNREACHABLE_RUNPOD,
     JOB_FOLLOWER: "off",
     SITE_LIMIT: String(LOCAL_SITE_LIMIT),
+    SITE_VIDEO_LIMIT: String(LOCAL_SITE_LIMIT),
   };
 
   const port = await freePort();

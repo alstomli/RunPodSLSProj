@@ -1,16 +1,18 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { config } from "@/lib/config";
 import { UNFINISHED_STATUSES } from "@/lib/image-view";
 import { notSignedIn, requestSession } from "@/lib/session";
+import { errorMessage } from "@/lib/utils/unknown";
 import type { CurrentVideos } from "@/lib/video-view";
-import { toVideoView, VIDEOS_TABLE, videosOff, videosOn, type VideoRow } from "@/lib/videos";
+import { toVideoView, videoAllowance, VIDEOS_TABLE, videosOff, videosOn, type VideoRow } from "@/lib/videos";
 
 export async function GET(request: NextRequest) {
   if (!videosOn()) return videosOff();
   const session = await requestSession(request);
   if (!session.user) return session.respond(notSignedIn());
 
-  const newest = (statuses: readonly string[]) =>
-    session.supabase
+  const newest = async (statuses: readonly string[]) => {
+    const { data, error } = await session.supabase
       .from(VIDEOS_TABLE)
       .select()
       .in("status", statuses)
@@ -18,16 +20,24 @@ export async function GET(request: NextRequest) {
       .order("id", { ascending: false })
       .limit(1)
       .maybeSingle<VideoRow>();
-  const [unfinished, completed] = await Promise.all([newest(UNFINISHED_STATUSES), newest(["completed"])]);
-  const error = unfinished.error ?? completed.error;
-  if (error) {
-    console.error(`Couldn't find the current Video: ${error.message}`);
+    if (error) throw new Error(`Couldn't find the current Video: ${error.message}`);
+    return data;
+  };
+  try {
+    const [unfinished, completed, allowance] = await Promise.all([
+      newest(UNFINISHED_STATUSES),
+      newest(["completed"]),
+      videoAllowance(session.supabase, config().videoLimits),
+    ]);
+    const now = Date.now();
+    const body: CurrentVideos = {
+      unfinished: unfinished ? toVideoView(unfinished, now) : null,
+      completed: completed ? toVideoView(completed, now) : null,
+      allowance,
+    };
+    return session.respond(NextResponse.json(body));
+  } catch (error) {
+    console.error(errorMessage(error));
     return session.respond(NextResponse.json({ error: "Couldn't load your Video." }, { status: 500 }));
   }
-  const now = Date.now();
-  const body: CurrentVideos = {
-    unfinished: unfinished.data ? toVideoView(unfinished.data, now) : null,
-    completed: completed.data ? toVideoView(completed.data, now) : null,
-  };
-  return session.respond(NextResponse.json(body));
 }

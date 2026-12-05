@@ -135,7 +135,7 @@ export function GenerateForm({ disabled, onCreated }: { disabled: boolean; onCre
   );
 }
 
-function withRetryTime(error: string, retryAt: string | undefined) {
+export function withRetryTime(error: string, retryAt: string | undefined) {
   const at = retryAt ? new Date(retryAt) : null;
   if (!at || Number.isNaN(at.getTime())) return error;
   return `${error} You can try again at ${at.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}.`;

@@ -23,6 +23,20 @@ export type VideoView = {
   elapsedSeconds: number;
 };
 
-export type CurrentVideos = { unfinished: VideoView | null; completed: VideoView | null };
+// How many Videos the User has left in the 24 hours, and which Video limit (if any) stops them until retryAt.
+export type VideoAllowance = {
+  userLimit: number;
+  left: number;
+  limit: "user" | "site" | null;
+  retryAt: string | null;
+};
+
+export function videoRefusalMessage(limit: "user" | "site", { userLimit }: { userLimit: number }) {
+  return limit === "site"
+    ? "The site has reached its limit of Videos for now."
+    : `You've reached the User Video limit of ${userLimit} Videos in 24 hours.`;
+}
+
+export type CurrentVideos = { unfinished: VideoView | null; completed: VideoView | null; allowance: VideoAllowance };
 
 export const VIDEOS_OFF = "Videos are off on this site.";

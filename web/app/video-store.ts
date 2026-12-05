@@ -2,20 +2,22 @@
 
 import { useSyncExternalStore } from "react";
 import { isFinished } from "@/lib/image-view";
-import type { CurrentVideos, VideoView } from "@/lib/video-view";
+import type { CurrentVideos, VideoAllowance, VideoView } from "@/lib/video-view";
 import { callApi } from "./call-api";
 
 // What the Your Video panel and the Gallery's Make a Video buttons share: whether Videos are on, the
-// User's unfinished Video, their completed Video, and how a new Video ended if it failed or was cancelled.
+// User's unfinished Video, their completed Video, how a new Video ended if it failed or was cancelled, and
+// how many Videos they have left.
 export type VideoState = {
   loaded: boolean;
   videosOn: boolean;
   unfinished: VideoView | null;
   completed: VideoView | null;
   ended: VideoView | null;
+  allowance: VideoAllowance | null;
 };
 
-const INITIAL: VideoState = { loaded: false, videosOn: false, unfinished: null, completed: null, ended: null };
+const INITIAL: VideoState = { loaded: false, videosOn: false, unfinished: null, completed: null, ended: null, allowance: null };
 
 let state = INITIAL;
 const listeners = new Set<() => void>();

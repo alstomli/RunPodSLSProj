@@ -29,6 +29,7 @@ export default async function globalSetup() {
     RUNPOD_VIDEO_ENDPOINT_ID: "smoke-test-video-endpoint",
     RUNPOD_VIDEO_API_BASE: videoRunpod.url,
     SITE_LIMIT: String(LOCAL_SITE_LIMIT),
+    SITE_VIDEO_LIMIT: String(LOCAL_SITE_LIMIT),
     NEXT_DIST_DIR: distDir,
     NEXT_TELEMETRY_DISABLED: "1",
   };
