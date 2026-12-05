@@ -1,0 +1,199 @@
+"""Job seam: a Job's input goes in, a result and an uploaded MP4 come out. Only the pipeline is fake.
+
+The upload URL is a local HTTPS server with a self-signed certificate that the tests trust. See
+README.md for how to run these and what `.local()` leaves untested.
+"""
+
+import base64
+import contextlib
+import datetime
+import io
+import ipaddress
+import os
+import ssl
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+import av
+import numpy as np
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
+from PIL import Image
+
+import handler
+
+
+def png_base64(width, height, colour=(200, 100, 50)):
+    buffer = io.BytesIO()
+    Image.new("RGB", (width, height), colour).save(buffer, format="PNG")
+    return base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
+class FakePipeline:
+    """Returns frames as the real pipeline does with output_type="np": floats in [0, 1]."""
+
+    def __init__(self, noise=False):
+        self.calls = []
+        self.noise = noise
+
+    def __call__(self, **kwargs):
+        self.calls.append(kwargs)
+        shape = (kwargs["num_frames"], kwargs["height"], kwargs["width"], 3)
+        if self.noise:
+            frames = np.random.default_rng(0).random(shape, dtype=np.float32)
+        else:
+            frames = np.full(shape, 0.5, dtype=np.float32)
+        return SimpleNamespace(frames=[frames])
+
+
+def self_signed_certificate(folder):
+    """Write a certificate for localhost and 127.0.0.1 and its key; return their paths."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(minutes=5))
+        .not_valid_after(now + datetime.timedelta(days=1))
+        .add_extension(
+            x509.SubjectAlternativeName(
+                [x509.DNSName("localhost"), x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]
+            ),
+            critical=False,
+        )
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
+        .add_extension(
+            x509.AuthorityKeyIdentifier.from_issuer_public_key(key.public_key()), critical=False
+        )
+        .sign(key, hashes.SHA256())
+    )
+    cert_path, key_path = Path(folder) / "cert.pem", Path(folder) / "key.pem"
+    cert_path.write_bytes(certificate.public_bytes(serialization.Encoding.PEM))
+    key_path.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    return cert_path, key_path
+
+
+class UploadServer:
+    """Stands in for a signed upload URL: records each request and answers with self.status."""
+
+    def __init__(self, cert_path, key_path):
+        self.requests = []
+        self.status = 200
+        server = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_PUT(self):
+                length = int(self.headers.get("Content-Length", 0))
+                server.requests.append(
+                    SimpleNamespace(
+                        method="PUT", path=self.path, headers=self.headers,
+                        body=self.rfile.read(length),
+                    )
+                )
+                body = b'{"Key": "videos/u/v.mp4"}' if server.status < 400 else b'{"error": "no"}'
+                self.send_response(server.status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(cert_path, key_path)
+        self.httpd.socket = context.wrap_socket(self.httpd.socket, server_side=True)
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+        port = self.httpd.server_address[1]
+        self.url = f"https://localhost:{port}/object/upload/sign/videos/u/v.mp4?token=secret-token"
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+class JobTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temp.cleanup)
+        cert_path, key_path = self_signed_certificate(temp.name)
+        # Python's default HTTPS context trusts the file OpenSSL's SSL_CERT_FILE names.
+        patcher = mock.patch.dict(os.environ, {"SSL_CERT_FILE": str(cert_path)})
+        patcher.start()
+        cls.addClassCleanup(patcher.stop)
+        cls.server = UploadServer(cert_path, key_path)
+        cls.addClassCleanup(cls.server.close)
+
+    def setUp(self):
+        self.server.requests.clear()
+        self.server.status = 200
+        self.use_pipeline(FakePipeline())
+
+    def use_pipeline(self, pipe):
+        self.pipe = pipe
+        patcher = mock.patch.object(handler, "pipe", pipe)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def job(self, **overrides):
+        job_input = {
+            "image_base64": png_base64(1024, 576),
+            "prompt": "a cat walks",
+            "seed": 7,
+            "upload_url": self.server.url,
+        }
+        job_input.update(overrides)
+        return job_input
+
+    def run_job(self, **job_input):
+        """Run one Job, keeping what it printed (a Worker's log) in self.worker_log."""
+        printed = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(printed):
+                return handler.generate_video.local(**job_input)
+        finally:
+            self.worker_log = printed.getvalue()
+
+    def uploaded_video(self):
+        (request,) = self.server.requests
+        return request.body
+
+    def test_a_job_uploads_an_h264_mp4_of_121_frames_at_24_fps(self):
+        self.run_job(**self.job())
+
+        (request,) = self.server.requests
+        self.assertEqual(request.method, "PUT")
+        self.assertEqual(request.path, "/object/upload/sign/videos/u/v.mp4?token=secret-token")
+        self.assertEqual(request.headers["Content-Type"], "video/mp4")
+        with av.open(io.BytesIO(request.body)) as container:
+            (stream,) = container.streams.video
+            self.assertEqual(container.format.name.split(",")[0], "mov")
+            self.assertEqual(stream.codec_context.name, "h264")
+            self.assertEqual(stream.codec_context.pix_fmt, "yuv420p")
+            self.assertEqual(stream.average_rate, 24)
+            self.assertEqual(sum(1 for _ in container.decode(stream)), 121)
+
+
+if __name__ == "__main__":
+    unittest.main()
