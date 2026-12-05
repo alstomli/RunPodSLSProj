@@ -5,6 +5,7 @@ export type ErrorBody = {
   fields?: Record<string, string>;
   limit?: "user" | "site";
   retryAt?: string;
+  videosOff?: boolean;
 };
 
 export type ApiResult<T> = { ok: true; body: T } | { ok: false; error: string; body: ErrorBody | null };

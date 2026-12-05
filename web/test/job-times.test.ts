@@ -53,9 +53,11 @@ describe("Wait and run time, as Grafana Cloud receives them", () => {
     expect(fakes.grafana.histogram(RUN_TIME)?.buckets.map((bucket) => bucket.upTo)).toEqual(bounds);
   });
 
-  it("carries no User id and no other label", () => {
-    expect(fakes.grafana.labelNames(WAIT)).toEqual([]);
-    expect(fakes.grafana.labelNames(RUN_TIME)).toEqual([]);
+  it("carries no User id, only the Endpoint, which is image for an Image Job", () => {
+    expect(fakes.grafana.labelNames(WAIT)).toEqual(["endpoint"]);
+    expect(fakes.grafana.labelNames(RUN_TIME)).toEqual(["endpoint"]);
+    expect(fakes.grafana.labelValues(WAIT, "endpoint")).toEqual(["image"]);
+    expect(fakes.grafana.labelValues(RUN_TIME, "endpoint")).toEqual(["image"]);
   });
 
   it("a reply with only the run time records no Wait, and the Job is still followed to its end", async () => {

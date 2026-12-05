@@ -20,7 +20,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/jobs/[i
   }
 
   try {
-    await runpodClient().cancel(row.runpod_job_id);
+    await runpodClient("image").cancel(row.runpod_job_id);
   } catch (error) {
     console.error(`Couldn't cancel Image ${row.id} (Runpod Job ${row.runpod_job_id}): ${errorMessage(error)}`);
     return session.respond(

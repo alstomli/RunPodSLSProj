@@ -5,6 +5,7 @@ import { isFinished, STATUS_LABELS, type ImageView } from "@/lib/image-view";
 import { callApi } from "./call-api";
 import { DownloadLink } from "./download-link";
 import { ImageFile } from "./image-file";
+import { MakeVideo } from "./make-video";
 
 const POLL_MS = 3000;
 
@@ -110,6 +111,7 @@ function GalleryItem({ image, onDeleted }: { image: ImageView; onDeleted: (id: s
         {isFinished(image.status) && (
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             {done && <DownloadLink image={image} />}
+            {done && <MakeVideo image={image} />}
             <button type="button" className="secondary" onClick={deleteImage} disabled={deleting}>
               Delete
             </button>

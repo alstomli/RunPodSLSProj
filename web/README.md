@@ -24,13 +24,16 @@ Nothing is baked in at build time, and the browser never talks to Supabase or Ru
 | `RUNPOD_API_KEY_V2` | Required when `USE_V2_ENDPOINT` is `true`. The Runpod API key for the v2 Endpoint |
 | `RUNPOD_ENDPOINT_ID_V2` | Required when `USE_V2_ENDPOINT` is `true`. The v2 Endpoint, the one `worker/` deploys (see `worker/README.md`) |
 | `RUNPOD_API_BASE_V2` | Optional. Overrides `https://api.runpod.ai/v2/<v2 endpoint id>` |
+| `RUNPOD_VIDEO_ENDPOINT_ID` | Optional. The Video Endpoint. Unset, the app has no Video Endpoint |
+| `RUNPOD_VIDEO_API_KEY` | Required when `RUNPOD_VIDEO_ENDPOINT_ID` is set. The Runpod API key for the Video Endpoint |
+| `RUNPOD_VIDEO_API_BASE` | Optional. Overrides `https://api.runpod.ai/v2/<video endpoint id>` |
 | `USER_LIMIT` | Optional, default `20`. The User limit: the most Jobs one User may have counted in any 24 hours |
 | `SITE_LIMIT` | Optional, default `200`. The Site limit: the most Jobs all Users together may have counted in any 24 hours |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Optional. Grafana Cloud's OTLP endpoint, as the stack's OpenTelemetry tile gives it (it ends in `/otlp`; the app adds `/v1/metrics`) |
 | `OTEL_EXPORTER_OTLP_HEADERS` | Optional. The headers that hold the Grafana Cloud credentials, as the same tile gives them (`Authorization=Basic%20<token>`). A secret |
 | `METRICS_PUSH_INTERVAL_MS` | Optional, default `60000`. How often the metrics are pushed, in milliseconds |
 
-`USE_V2_ENDPOINT` picks one Endpoint, with its own API key, for submitting, following and cancelling every Job; any
+`USE_V2_ENDPOINT` picks the Image Endpoint, with its own API key, for submitting, following and cancelling every Image Job; any
 value other than `true` or `false` (lower case) stops the server from starting. The app doesn't record which Endpoint
 a Job went to, so after a change the Job follower asks the newly chosen Endpoint about Jobs sent to the other one, and
 those Jobs may fail as expired. Change it, and restart, only when no Job is running.
@@ -71,8 +74,9 @@ migration and the other database commands are in [`../database/README.md`](../da
 
 - `--fake-runpod`: a demo Runpod that plays every Job through to a generated PNG (queued for 3 s,
   running until 8 s). A prompt containing `fail` ends failed, `error` ends with a Worker error, and
-  `cold` waits 30 s in the queue first, like a Cold start. Without it, Runpod points at a port where
-  nothing listens.
+  `cold` waits 30 s in the queue first, like a Cold start. It also switches Videos on with a second
+  demo Runpod as the Video Endpoint, which uploads `scripts/demo-video.mp4` to each Video's signed
+  upload URL and reports it. Without it, Runpod points at a port where nothing listens and Videos are off.
 - `--port <port>`: another port than 3000.
 - `--prod`: the production build (run `npm run build` first).
 
@@ -85,7 +89,8 @@ Studio at http://127.0.0.1:54323, or the admin API).
 
 `npm run test:smoke` runs one Playwright test in Chromium: sign in, type a prompt, press Generate,
 watch the status change and the Image appear, click Download, and check the file's name
-(`<prompt-slug>_seed<seed>.png`) and that it is a PNG. It starts its own dev server against the
+(`<prompt-slug>_seed<seed>.png`) and that it is a PNG. Another test makes a Video from a finished
+Image, reloads while it runs, and checks the inline player and the downloaded `.mp4`. It starts its own dev server against the
 local Supabase stack (started if it isn't running) and a fake Runpod (`scripts/demo-runpod.mjs`),
 with the Job follower's timer on; the real Endpoint is never called. It takes about 25 s.
 Its server log and results go to `.next-smoke/`.
@@ -143,14 +148,17 @@ Prometheus or Grafana for development.
 
 | Metric (OTLP name) | In Grafana | Labels |
 |---|---|---|
-| `jobs.finished` | `jobs_finished_total` | `user_id`; `outcome`: `completed`, `failed`, `cancelled`; `reason` (failed only) |
-| `jobs.refused` | `jobs_refused_total` | `user_id`; `limit`: `user`, `site` |
-| `job.wait` (histogram, seconds) | `job_wait_seconds_bucket`, `_sum`, `_count` | none |
-| `job.run` (histogram, seconds) | `job_run_seconds_bucket`, `_sum`, `_count` | none |
+| `jobs.finished` | `jobs_finished_total` | `user_id`; `endpoint`; `outcome`: `completed`, `failed`, `cancelled`; `reason` (failed only) |
+| `jobs.refused` | `jobs_refused_total` | `user_id`; `endpoint`; `limit`: `user`, `site` |
+| `job.wait` (histogram, seconds) | `job_wait_seconds_bucket`, `_sum`, `_count` | `endpoint` |
+| `job.run` (histogram, seconds) | `job_run_seconds_bucket`, `_sum`, `_count` | `endpoint` |
 | `site.jobs.counted` | `site_jobs_counted` | none |
 | `site.limit` | `site_limit` | none |
-| `runpod.calls.failed` | `runpod_calls_failed_total` | `call`: `run`, `status`, `cancel`; `status`: the HTTP status Runpod sent (`503`), or `unreachable` |
+| `runpod.calls.failed` | `runpod_calls_failed_total` | `endpoint`; `call`: `run`, `status`, `cancel`; `status`: the HTTP status Runpod sent (`503`), or `unreachable` |
 | `follower.runs.failed` | `follower_runs_failed_total` | none |
+
+- `endpoint` names the Endpoint a Job or call went to: `image` for the Image Endpoint, `video` for the Video Endpoint.
+  Every Image Job carries `image`, whichever of the v1 and v2 Endpoints `USE_V2_ENDPOINT` picks.
 
 - `site.jobs.counted` and `site.limit` are gauges: the Jobs counted against the Site limit in the last 24 hours, and the
   configured Site limit. Every copy of the app reads both when a push is collected, so dashboard queries take the

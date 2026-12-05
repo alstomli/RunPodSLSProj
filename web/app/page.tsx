@@ -1,6 +1,7 @@
 import { Gallery } from "./gallery";
 import { Generator } from "./generator";
 import { SignOutButton } from "./sign-out-button";
+import { YourVideo } from "./your-video";
 
 export default function MainPage() {
   return (
@@ -10,6 +11,7 @@ export default function MainPage() {
         <SignOutButton />
       </header>
       <Generator />
+      <YourVideo />
       <Gallery />
     </main>
   );

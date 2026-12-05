@@ -32,7 +32,7 @@ describe("USE_V2_ENDPOINT", () => {
     v1Endpoint.script({});
     v2Endpoint.script({});
     const env = { ...ENV, RUNPOD_API_BASE: v1Endpoint.url, RUNPOD_API_BASE_V2: v2Endpoint.url, USE_V2_ENDPOINT: useV2 };
-    const runpod = runpodClient(loadConfig(env), []);
+    const runpod = runpodClient(loadConfig(env).runpodEndpoints.image, []);
     const jobId = await runpod.submit({ prompt: "a cat", width: 1024, height: 1024, steps: 28, guidance: 3.5, seed: 7 });
     await runpod.status(jobId);
     await runpod.cancel(jobId);
@@ -65,8 +65,8 @@ describe("USE_V2_ENDPOINT", () => {
   });
 
   it("needs only the chosen Endpoint's key and id, naming the missing ones", () => {
-    expect(loadConfig({ ...SUPABASE, ...V1 }).runpodEndpointId).toBe("v1-endpoint");
-    expect(loadConfig({ ...SUPABASE, ...V2, USE_V2_ENDPOINT: "true" }).runpodEndpointId).toBe("v2-endpoint");
+    expect(loadConfig({ ...SUPABASE, ...V1 }).runpodEndpoints.image.id).toBe("v1-endpoint");
+    expect(loadConfig({ ...SUPABASE, ...V2, USE_V2_ENDPOINT: "true" }).runpodEndpoints.image.id).toBe("v2-endpoint");
     for (const name of Object.keys(V2)) {
       for (const blank of [undefined, " "]) {
         expect(() => loadConfig({ ...ENV, USE_V2_ENDPOINT: "true", [name]: blank })).toThrow(`Missing environment variable(s): ${name}`);
@@ -75,15 +75,15 @@ describe("USE_V2_ENDPOINT", () => {
   });
 
   it("refuses a value other than true or false", () => {
-    expect(loadConfig({ ...ENV, USE_V2_ENDPOINT: " true " }).runpodApiKey).toBe("v2-key");
+    expect(loadConfig({ ...ENV, USE_V2_ENDPOINT: " true " }).runpodEndpoints.image.apiKey).toBe("v2-key");
     for (const bad of ["TRUE", "yes", "1", "on", "v2"]) {
       expect(() => loadConfig({ ...ENV, USE_V2_ENDPOINT: bad }), bad).toThrow(`USE_V2_ENDPOINT must be true or false, not "${bad}"`);
     }
   });
 
   it("goes to Runpod's URL for the v2 Endpoint unless RUNPOD_API_BASE_V2 overrides it", () => {
-    expect(loadConfig({ ...ENV, USE_V2_ENDPOINT: "true" }).runpodApiBase).toBe("https://api.runpod.ai/v2/v2-endpoint");
-    expect(loadConfig({ ...ENV, USE_V2_ENDPOINT: "true", RUNPOD_API_BASE_V2: "http://127.0.0.1:9999/" }).runpodApiBase).toBe(
+    expect(loadConfig({ ...ENV, USE_V2_ENDPOINT: "true" }).runpodEndpoints.image.apiBase).toBe("https://api.runpod.ai/v2/v2-endpoint");
+    expect(loadConfig({ ...ENV, USE_V2_ENDPOINT: "true", RUNPOD_API_BASE_V2: "http://127.0.0.1:9999/" }).runpodEndpoints.image.apiBase).toBe(
       "http://127.0.0.1:9999",
     );
   });

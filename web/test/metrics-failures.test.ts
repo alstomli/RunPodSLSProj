@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { processPendingJobs } from "@/lib/follower";
+import { runpodClient } from "@/lib/runpod";
 import { Browser, createUser } from "./app";
-import type { Reply } from "./fake-runpod";
+import { FakeRunpod, type Reply } from "./fake-runpod";
 import {
   completed,
   fakesForThisFile,
@@ -20,7 +21,7 @@ function failedStatusCalls() {
   return failedCalls({ call: "status" });
 }
 
-function failedCalls(labels: { call: string; status?: string }) {
+function failedCalls(labels: { call: string; status?: string; endpoint?: string }) {
   return fakes.grafana.counter(RUNPOD_CALLS_FAILED, labels) ?? 0;
 }
 
@@ -63,6 +64,23 @@ describe("Failed calls to Runpod, as Grafana Cloud receives them", () => {
     expect(statusRequests(), "the first attempt and three retries").toBe(4);
     await expect.poll(() => failedCalls({ call: "status", status: "503" })).toBe(before + 1);
     expect(failedStatusCalls(), "counted under one status only").toBe(beforeUnderAnyStatus + 1);
+    expect(fakes.grafana.labelValues(RUNPOD_CALLS_FAILED, "endpoint", { call: "status", status: "503" })).toEqual(["image"]);
+  });
+
+  it("a failed call to the Video Endpoint is counted with endpoint video, apart from the Image Endpoint's", async () => {
+    const videoEndpoint = await FakeRunpod.start();
+    try {
+      videoEndpoint.script({ cancel: { status: 418, body: { error: "no" } } });
+      const runpod = runpodClient({ name: "video", id: "video-endpoint", apiKey: "video-key", apiBase: videoEndpoint.url }, []);
+      const imageBefore = failedCalls({ call: "cancel", status: "418", endpoint: "image" });
+
+      await expect(runpod.cancel("a-video-job")).rejects.toThrow("418");
+
+      await expect.poll(() => failedCalls({ call: "cancel", status: "418", endpoint: "video" })).toBe(1);
+      expect(failedCalls({ call: "cancel", status: "418", endpoint: "image" })).toBe(imageBefore);
+    } finally {
+      await videoEndpoint.close();
+    }
   });
 
   it("a dropped connection is counted with the fixed word for a Runpod that couldn't be reached", async () => {

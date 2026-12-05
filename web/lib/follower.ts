@@ -9,18 +9,14 @@ import {
   type FailureReason,
   type JobTimes,
 } from "./metrics";
+import { NEVER_REACHED_RUNPOD, NEVER_SENT_AFTER_MS, reasonFrom, RESULT_EXPIRED } from "./follow-rules";
 import { deleteExpiredImages, pruneCountedJobs, type RetentionOptions } from "./retention";
 import { serviceClient } from "./service-client";
 import { RESULT_EXPIRED_ON_RUNPOD, runpodClient, type Runpod, type RunpodJob, type RunpodStatus } from "./runpod";
 import { errorMessage, field } from "./utils/unknown";
+import { followPendingVideos } from "./video-follower";
 
 export type ProcessOptions = RetentionOptions;
-
-export const RESULT_EXPIRED = "Runpod no longer has this Job (result expired).";
-
-export const NEVER_SENT_AFTER_MS = 2 * 60_000;
-
-export const NEVER_REACHED_RUNPOD = "The Job never reached Runpod (the server stopped before sending it). Try again.";
 
 export async function processPendingJobs(options: ProcessOptions = {}): Promise<void> {
   let everyJobFollowed = false;
@@ -38,7 +34,7 @@ async function followPendingJobs(options: ProcessOptions): Promise<boolean> {
   await pruneCountedJobs(service, options);
 
   const rows = await listUnfinishedJobs(service, options);
-  const runpod = runpodClient();
+  const runpod = runpodClient("image");
   let everyJobFollowed = true;
   for (const row of rows) {
     try {
@@ -48,6 +44,7 @@ async function followPendingJobs(options: ProcessOptions): Promise<boolean> {
       console.error(`Job follower: Image ${row.id} (Runpod Job ${row.runpod_job_id}): ${errorMessage(error)}`);
     }
   }
+  if (!(await followPendingVideos(service, options))) everyJobFollowed = false;
   return everyJobFollowed;
 }
 
@@ -89,7 +86,7 @@ async function failJobsThatNeverReachedRunpod(service: SupabaseClient, { userId,
     console.error(`Job follower: couldn't fail Jobs that never reached Runpod: ${error.message}`);
     return;
   }
-  for (const row of failedByThisRun) recordJobFinished(row.user_id, "failed", "never_reached_runpod");
+  for (const row of failedByThisRun) recordJobFinished("image", row.user_id, "failed", "never_reached_runpod");
 }
 
 type Outcome =
@@ -130,7 +127,7 @@ async function followJob(service: SupabaseClient, runpod: Runpod, row: ImageRow)
     outcome = OUTCOMES[job.status](job);
     times = { waitSeconds: job.waitSeconds, runSeconds: job.runSeconds };
   }
-  if (await record(service, row, outcome)) recordJobTimes(times);
+  if (await record(service, row, outcome)) recordJobTimes("image", times);
 }
 
 async function record(service: SupabaseClient, row: ImageRow, outcome: Outcome): Promise<boolean> {
@@ -148,40 +145,22 @@ async function record(service: SupabaseClient, row: ImageRow, outcome: Outcome):
       if (upload.error) throw new Error(`Couldn't store the PNG: ${upload.error.message}`);
       const changes = { status: "completed", file_path: path, error: null, finished_at: finishedAt() } as const;
       if (!(await updateUnfinished(service, row, changes))) return false;
-      recordJobFinished(row.user_id, "completed");
+      recordJobFinished("image", row.user_id, "completed");
       return true;
     }
     case "failed": {
       const changes = { status: outcome.status, error: outcome.reason, finished_at: finishedAt() };
       if (!(await updateUnfinished(service, row, changes))) return false;
-      recordJobFinished(row.user_id, "failed", outcome.failureReason);
+      recordJobFinished("image", row.user_id, "failed", outcome.failureReason);
       return true;
     }
     case "cancelled": {
       const changes = { status: outcome.status, error: outcome.reason, finished_at: finishedAt() };
       if (!(await updateUnfinished(service, row, changes))) return false;
-      recordJobFinished(row.user_id, "cancelled");
+      recordJobFinished("image", row.user_id, "cancelled");
       return true;
     }
   }
-}
-
-function reasonFrom(error: unknown): string | null {
-  if (error === undefined || error === null || error === "") return null;
-  let value: unknown = error;
-  if (typeof error === "string") {
-    try {
-      value = JSON.parse(error);
-    } catch {
-      return error;
-    }
-  }
-  if (value && typeof value === "object") {
-    const message = field(value, "error_message") ?? field(value, "error");
-    if (typeof message === "string" && message) return message;
-    return JSON.stringify(value);
-  }
-  return typeof error === "string" ? error : JSON.stringify(error);
 }
 
 function imageFrom(output: unknown): Buffer | null {

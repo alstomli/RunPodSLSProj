@@ -14,6 +14,8 @@ const distDir = ".next-test";
 
 export const TEST_RUNPOD = { apiKey: "test-runpod-key", endpointId: "test-endpoint" };
 
+export const TEST_VIDEO_RUNPOD = { apiKey: "test-video-runpod-key", endpointId: "test-video-endpoint" };
+
 export { LOCAL_SITE_LIMIT };
 
 export const TEST_PUSH_INTERVAL_MS = 200;
@@ -88,6 +90,7 @@ export default async function setup(project: TestProject) {
   const stack = ensureStack();
 
   const runpodPort = await freePort();
+  const videoRunpodPort = await freePort();
   const grafanaPort = await freePort();
   const appPort = await freePort();
   const appUrl = `http://127.0.0.1:${appPort}`;
@@ -99,6 +102,9 @@ export default async function setup(project: TestProject) {
     RUNPOD_API_KEY: TEST_RUNPOD.apiKey,
     RUNPOD_ENDPOINT_ID: TEST_RUNPOD.endpointId,
     RUNPOD_API_BASE: `http://127.0.0.1:${runpodPort}`,
+    RUNPOD_VIDEO_API_KEY: TEST_VIDEO_RUNPOD.apiKey,
+    RUNPOD_VIDEO_ENDPOINT_ID: TEST_VIDEO_RUNPOD.endpointId,
+    RUNPOD_VIDEO_API_BASE: `http://127.0.0.1:${videoRunpodPort}`,
     JOB_FOLLOWER: "off",
     SITE_LIMIT: String(LOCAL_SITE_LIMIT),
     OTEL_EXPORTER_OTLP_ENDPOINT: `http://127.0.0.1:${grafanaPort}/otlp`,
@@ -125,6 +131,7 @@ export default async function setup(project: TestProject) {
 
   project.provide("appUrl", appUrl);
   project.provide("runpodPort", runpodPort);
+  project.provide("videoRunpodPort", videoRunpodPort);
   project.provide("grafanaPort", grafanaPort);
   project.provide("env", env);
 
@@ -138,6 +145,7 @@ declare module "vitest" {
   export interface ProvidedContext {
     appUrl: string;
     runpodPort: number;
+    videoRunpodPort: number;
     grafanaPort: number;
     env: Record<string, string>;
   }

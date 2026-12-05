@@ -24,8 +24,8 @@ describe("configuration", () => {
   });
 
   it("sends Jobs to the Endpoint on Runpod unless RUNPOD_API_BASE overrides it", () => {
-    expect(loadConfig(ENV).runpodApiBase).toBe("https://api.runpod.ai/v2/ep1");
-    expect(loadConfig({ ...ENV, RUNPOD_API_BASE: "http://127.0.0.1:9999/" }).runpodApiBase).toBe("http://127.0.0.1:9999");
+    expect(loadConfig(ENV).runpodEndpoints.image.apiBase).toBe("https://api.runpod.ai/v2/ep1");
+    expect(loadConfig({ ...ENV, RUNPOD_API_BASE: "http://127.0.0.1:9999/" }).runpodEndpoints.image.apiBase).toBe("http://127.0.0.1:9999");
   });
 
   it("runs the Job follower timer unless JOB_FOLLOWER is off", () => {
