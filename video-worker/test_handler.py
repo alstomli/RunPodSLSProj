@@ -194,6 +194,27 @@ class JobTests(unittest.TestCase):
             self.assertEqual(stream.average_rate, 24)
             self.assertEqual(sum(1 for _ in container.decode(stream)), 121)
 
+    def test_the_video_keeps_the_source_images_shape_at_about_1280_by_704_pixels(self):
+        for source, size in (
+            ((1280, 704), (1280, 704)),  # Wan2.2's own landscape size
+            ((704, 1280), (704, 1280)),  # and portrait one
+            ((1024, 1024), (928, 928)),
+            ((1024, 576), (1248, 704)),  # 16:9, each side rounded down to a multiple of 32
+            ((576, 1024), (704, 1248)),
+        ):
+            with self.subTest(source=source):
+                self.server.requests.clear()
+                self.pipe.calls.clear()
+                self.run_job(**self.job(image_base64=png_base64(*source)))
+
+                (call,) = self.pipe.calls
+                self.assertEqual((call["width"], call["height"]), size)
+                self.assertEqual(call["image"].size, size)
+                self.assertEqual(call["image"].mode, "RGB")
+                with av.open(io.BytesIO(self.uploaded_video())) as container:
+                    stream = container.streams.video[0]
+                    self.assertEqual((stream.width, stream.height), size)
+
     def test_the_mp4_starts_with_its_index_so_browsers_can_play_it_while_it_loads(self):
         self.run_job(**self.job())
         video = self.uploaded_video()

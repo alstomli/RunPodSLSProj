@@ -2,6 +2,7 @@
 
 import base64
 import io
+import math
 import os
 import tempfile
 import urllib.request
@@ -21,7 +22,24 @@ STEPS = 50
 # About 10 MB for 121 frames at 24 fps, well under the videos bucket's 50 MB limit (ADR 0012).
 MAX_BIT_RATE = 15_000_000
 
+# The Video's pixel area, and the step both sides are rounded down to: the VAE's 16x spatial
+# compression times the transformer's 2x2 patches.
+MAX_AREA = 1280 * 704
+SIZE_STEP = 32
+
 pipe = None
+
+
+def video_size(width, height):
+    """Return the Video's (width, height): the Source Image's shape at about MAX_AREA pixels.
+
+    The same rule as Diffusers' Wan image-to-video example.
+    """
+    aspect = height / width
+    return (
+        round(math.sqrt(MAX_AREA / aspect)) // SIZE_STEP * SIZE_STEP,
+        round(math.sqrt(MAX_AREA * aspect)) // SIZE_STEP * SIZE_STEP,
+    )
 
 
 def encode_mp4(frames, fps):
@@ -68,6 +86,7 @@ def generate_video(**job_input):
     from PIL import Image
 
     image = Image.open(io.BytesIO(base64.b64decode(job_input["image_base64"]))).convert("RGB")
+    image = image.resize(video_size(*image.size), Image.Resampling.LANCZOS)
     output = pipe(
         image=image,
         prompt=job_input["prompt"],
