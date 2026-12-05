@@ -305,7 +305,8 @@ async function putAdapterInPlace(settings) {
   const { adapter } = settings;
   if (!adapter.on) return { included: false };
   const target = path.join(settings.workerFolder, "adapters", adapter.file);
-  if (fs.existsSync(target) && (await sha256Of(target)) === adapter.sha256) return { included: true, fetched: false };
+  const present = fs.existsSync(target);
+  if (present && (await sha256Of(target)) === adapter.sha256) return { included: true, fetched: false };
   const missing = [
     settings.adapterRepo ? null : `the repository variable ${ADAPTER_REPO_VARIABLE}`,
     settings.adapterToken ? null : `the production environment's secret ${ADAPTER_TOKEN_SECRET}`,
@@ -318,14 +319,16 @@ async function putAdapterInPlace(settings) {
   if (!isRepositoryId(settings.adapterRepo)) {
     throw new DeployError(`${ADAPTER_REPO_VARIABLE} must be a Hugging Face repository id such as owner/name, not ${JSON.stringify(settings.adapterRepo)}`);
   }
+  if (present) log(`adapters/${adapter.file} in the Worker folder doesn't have the pinned SHA-256; fetching it to replace it`);
   log(`Fetching the adapter file ${adapter.file} from the Hugging Face repository ${settings.adapterRepo}`);
   await fetchAdapter(settings, target);
-  return { included: true, fetched: true };
+  return { included: true, fetched: true, replaced: present };
 }
 
 function adapterRow(settings, adapter) {
   if (adapter.included) {
-    const where = adapter.fetched ? `fetched from \`${settings.adapterRepo}\`` : "already in the Worker folder";
+    const replacing = adapter.replaced ? ", replacing a file in the Worker folder whose SHA-256 wasn't the pinned one" : "";
+    const where = adapter.fetched ? `fetched from \`${settings.adapterRepo}\`${replacing}` : "already in the Worker folder";
     return `| Paper-cut adapter | included: \`${settings.adapter.file}\`, ${where} |`;
   }
   const why = settings.adapter.declared ? "`IMAGE_ADAPTER` is not `true`" : "the code declares no `IMAGE_ADAPTER`";

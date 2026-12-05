@@ -199,7 +199,8 @@ folder with `RUNPOD_RUNTIME_TAG` set. After a real deploy it lists the Endpoints
 (`GET /v2/serverless`) and fails unless the one named `ENDPOINT_NAME` still has the id
 `RUNPOD_ENDPOINT_ID`; it never reads the id from `rp`'s printed table. The summary names the
 commit, the Endpoint and its id, the runtime tag, the `runpod` version, whether the paper-cut
-adapter was included (and whether it was fetched or already in place), whether the deploy was
+adapter was included (and whether it was fetched, replacing a file with the wrong SHA-256 if one
+was there, or already in place), whether the deploy was
 real, and anything `allow_new_endpoint` let through. A failure ends with one line saying what
 went wrong. The key reaches `rp` only through its environment, and any copy of it in `rp`'s
 output is replaced with `***`. Tests send the script's own Runpod reads to a fake with

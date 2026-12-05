@@ -550,6 +550,9 @@ describe("Deploy endpoint with the paper-cut adapter declared on", () => {
     expect(run.status, run.stderr).toBe(0);
     expect(huggingFace.requests).toHaveLength(1);
     expect(fs.readFileSync(adapterPath())).toEqual(ADAPTER_BYTES);
+    expect(run.summary).toContain(
+      `| Paper-cut adapter | included: \`${ADAPTER_FILE}\`, fetched from \`${ADAPTER_REPO}\`, replacing a file in the Worker folder whose SHA-256 wasn't the pinned one |`,
+    );
   });
 
   it.each(["../x", "owner/..", "owner/../x", ".owner/name", "owner/.name", "own..er/name", "owner/na..me"])(
