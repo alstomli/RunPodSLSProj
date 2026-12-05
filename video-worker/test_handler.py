@@ -222,6 +222,58 @@ class JobTests(unittest.TestCase):
             self.assertTrue(0 <= result["seed"] <= 2**32 - 1)
             self.assertEqual(call["generator"].initial_seed(), result["seed"])
 
+    def test_bad_input_names_the_field_and_reaches_neither_the_pipeline_nor_the_upload_url(self):
+        jpeg = io.BytesIO()
+        Image.new("RGB", (64, 64)).save(jpeg, format="JPEG")
+        cases = [("stpes", {"stpes": 5})]
+        values = {
+            "prompt": [None, "", "  \n", 1, ["a cat"]],
+            "seed": [-1, 2**32, 1.5, "7", False, None],
+            "image_base64": [
+                None, 1, "", "not base64!",
+                base64.b64encode(b"not an image").decode(),
+                base64.b64encode(jpeg.getvalue()).decode(),
+                png_base64(1024, 64),  # 16 times as wide as tall
+                png_base64(64, 1024),
+            ],
+            "upload_url": [
+                None, 1, "", "not a url", "http://localhost/upload", "ftp://localhost/upload",
+                "https://", "https:///upload",
+            ],
+        }
+        cases = [(field, self.job(**overrides)) for field, overrides in cases]
+        for field, bad_values in values.items():
+            cases += [(field, self.job(**{field: value})) for value in bad_values]
+        for field in ("prompt", "image_base64", "upload_url"):
+            job_input = self.job()
+            del job_input[field]
+            cases.append((field, job_input))
+        for field, job_input in cases:
+            with self.subTest(field=field, value=str(job_input.get(field))[:40]):
+                result = self.run_job(**job_input)
+                self.assertEqual(list(result), ["error"])
+                self.assertIn(field, result["error"])
+        self.assertEqual(self.pipe.calls, [])
+        self.assertEqual(self.server.requests, [])
+
+    def test_limits_are_inclusive(self):
+        for overrides in (
+            {"seed": 0},
+            {"seed": 2**32 - 1},
+            {"image_base64": png_base64(1024, 128)},  # 8 times as wide as tall
+            {"image_base64": png_base64(128, 1024)},
+        ):
+            with self.subTest(overrides=overrides):
+                self.assertNotIn("error", self.run_job(**self.job(**overrides)))
+
+    def test_a_refused_job_logs_its_reason_but_not_the_prompt(self):
+        result = self.run_job(**self.job(prompt="a secret garden", seed=-1))
+
+        self.assertEqual(result, {"error": "seed must be between 0 and 4294967295"})
+        self.assertEqual(
+            self.worker_log, "WARN   | Job refused: seed must be between 0 and 4294967295\n"
+        )
+
     def test_the_video_keeps_the_source_images_shape_at_about_1280_by_704_pixels(self):
         for source, size in (
             ((1280, 704), (1280, 704)),  # Wan2.2's own landscape size
