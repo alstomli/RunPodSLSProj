@@ -4,6 +4,7 @@ import base64
 import io
 import math
 import os
+import secrets
 import tempfile
 import urllib.request
 
@@ -19,6 +20,8 @@ ENDPOINT_NAME = "wan22_ti2v_video_worker"
 FRAMES = 121
 FPS = 24
 STEPS = 50
+GUIDANCE = 5.0
+MAX_SEED = 2**32 - 1
 # About 10 MB for 121 frames at 24 fps, well under the videos bucket's 50 MB limit (ADR 0012).
 MAX_BIT_RATE = 15_000_000
 
@@ -83,17 +86,26 @@ app = runpod.App(APP_NAME)
 
 @app.queue(name=ENDPOINT_NAME)
 def generate_video(**job_input):
+    import torch
     from PIL import Image
 
+    prompt = job_input["prompt"].strip()
+    seed = job_input.get("seed", secrets.randbelow(MAX_SEED + 1))
     image = Image.open(io.BytesIO(base64.b64decode(job_input["image_base64"]))).convert("RGB")
-    image = image.resize(video_size(*image.size), Image.Resampling.LANCZOS)
+    width, height = video_size(*image.size)
     output = pipe(
-        image=image,
-        prompt=job_input["prompt"],
-        height=image.height,
-        width=image.width,
+        image=image.resize((width, height), Image.Resampling.LANCZOS),
+        prompt=prompt,
+        height=height,
+        width=width,
         num_frames=FRAMES,
         num_inference_steps=STEPS,
+        guidance_scale=GUIDANCE,
+        generator=torch.Generator("cpu").manual_seed(seed),
     )
-    upload(job_input["upload_url"], encode_mp4(output.frames[0], FPS))
-    return {}
+    video = encode_mp4(output.frames[0], FPS)
+    upload(job_input["upload_url"], video)
+    return {
+        "width": width, "height": height, "frames": FRAMES, "fps": FPS,
+        "seed": seed, "prompt": prompt, "size_bytes": len(video),
+    }

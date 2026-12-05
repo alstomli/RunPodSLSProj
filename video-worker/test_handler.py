@@ -194,6 +194,34 @@ class JobTests(unittest.TestCase):
             self.assertEqual(stream.average_rate, 24)
             self.assertEqual(sum(1 for _ in container.decode(stream)), 121)
 
+    def test_the_result_is_facts_about_the_uploaded_video_and_no_file(self):
+        result = self.run_job(**self.job(image_base64=png_base64(1280, 704), prompt="  a cat walks "))
+        self.assertEqual(
+            result,
+            {
+                "width": 1280, "height": 704, "frames": 121, "fps": 24, "seed": 7,
+                "prompt": "a cat walks", "size_bytes": len(self.uploaded_video()),
+            },
+        )
+
+    def test_the_settings_reach_the_pipeline(self):
+        self.run_job(**self.job(prompt="  a cat walks ", seed=7))
+        (call,) = self.pipe.calls
+        self.assertEqual(call["prompt"], "a cat walks")
+        self.assertEqual(call["num_frames"], 121)
+        self.assertEqual(call["num_inference_steps"], 50)
+        self.assertEqual(call["guidance_scale"], 5.0)
+        self.assertEqual(call["generator"].initial_seed(), 7)
+
+    def test_a_missing_seed_is_random_and_the_returned_one_is_used(self):
+        job_input = self.job()
+        del job_input["seed"]
+        results = [self.run_job(**job_input) for _ in range(3)]
+        self.assertGreater(len({r["seed"] for r in results}), 1)
+        for result, call in zip(results, self.pipe.calls):
+            self.assertTrue(0 <= result["seed"] <= 2**32 - 1)
+            self.assertEqual(call["generator"].initial_seed(), result["seed"])
+
     def test_the_video_keeps_the_source_images_shape_at_about_1280_by_704_pixels(self):
         for source, size in (
             ((1280, 704), (1280, 704)),  # Wan2.2's own landscape size
