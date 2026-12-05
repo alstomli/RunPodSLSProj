@@ -43,16 +43,15 @@ UPLOAD_TIMEOUT = 300
 # How much longer one side of the Source Image may be than the other. Image Jobs allow up to 6.
 MAX_ASPECT = 8
 FIELDS = {"image_base64", "prompt", "seed", "upload_url"}
-
-# Runpod's own logger: on an Endpoint it writes the same levelled JSON lines as the runtime.
-log = runpod.RunPodLogger()
 # About 10 MB for 121 frames at 24 fps, well under the videos bucket's 50 MB limit (ADR 0012).
 MAX_BIT_RATE = 15_000_000
-
 # The Video's pixel area, and the step both sides are rounded down to: the VAE's 16x spatial
 # compression times the transformer's 2x2 patches.
 MAX_AREA = 1280 * 704
 SIZE_STEP = 32
+
+# Runpod's own logger: on an Endpoint it writes the same levelled JSON lines as the runtime.
+log = runpod.RunPodLogger()
 
 pipe = None
 
