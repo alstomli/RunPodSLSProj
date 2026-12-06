@@ -139,7 +139,7 @@ page the newest unfinished Job after a reload. Next's image optimizer is off
 - `lib/config.ts` configuration from the environment
 - `lib/metrics.ts` every metric's name, kind and allowed label values, and the functions the rest of the app records with
 - `test/` Vitest tests, the fake Runpod, the fake Grafana Cloud and test helpers; `test/container/` tests the Docker image; `test/smoke/` is the Playwright browser smoke test
-- `grafana/owner-dashboard.json` the Owner's Grafana dashboard (see [Monitoring](#monitoring))
+- `../grafana/owner-dashboard.json` (outside `web/`) the Owner's Grafana dashboard (see [Monitoring](#monitoring))
 - `Dockerfile`, `.dockerignore` the container image (published by `../.github/workflows/web.yml`)
 
 The Supabase project (local stack config and migrations) is not in this folder: it is in
@@ -233,7 +233,7 @@ cut off before it reached Runpod is marked failed by the Job follower after 2 mi
 
 ## Monitoring
 
-The Owner's dashboard is `grafana/owner-dashboard.json`: import it into Grafana Cloud (steps 7 to 10 under
+The Owner's dashboard is `../grafana/owner-dashboard.json`: import it into Grafana Cloud (steps 7 to 10 under
 [Deploying](#deploying-steps-only-the-owner-can-do)). It has six panels, top to bottom, and a **Data source**
 variable at the top that you point at the stack's Prometheus data source, so the file imports into any stack.
 
@@ -429,7 +429,7 @@ follow GitHub issue #51 to check them against the real site.
    The first push goes out one interval (60 seconds) after the server starts. If the pod's logs say
    `Metrics: a push to Grafana Cloud failed`, check the endpoint and the token.
 10. **Import the dashboard**: in Grafana, *Dashboards → New → Import → Upload dashboard JSON file*, choose
-    `web/grafana/owner-dashboard.json`, and click *Import*. At the top of the dashboard, pick the stack's Prometheus data
+    `grafana/owner-dashboard.json` (at the repository root), and click *Import*. At the top of the dashboard, pick the stack's Prometheus data
     source in the *Data source* list (named like `grafanacloud-<stack>-prom`). Make a Job on the site and wait a minute or two.
 
     Grafana Cloud converts the app's OpenTelemetry names into Prometheus names, and the queries use the names worked out

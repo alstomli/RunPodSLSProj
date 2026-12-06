@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - "web/**"
+      - "grafana/**"
       - ".github/workflows/web.yml"
 
 permissions:
@@ -28,7 +29,7 @@ jobs:
         run: |
           if ! files=$(gh api --paginate "$FILES_URL" --jq '.[].filename'); then
             echo "run_check=true" >> "$GITHUB_OUTPUT"
-          elif grep -qE '^(web/|database/|worker/handler\.py$|\.github/workflows/web\.yml$)' <<< "$files"; then
+          elif grep -qE '^(web/|grafana/|database/|worker/handler\.py$|\.github/workflows/web\.yml$)' <<< "$files"; then
             echo "run_check=true" >> "$GITHUB_OUTPUT"
           else
             echo "run_check=false" >> "$GITHUB_OUTPUT"
