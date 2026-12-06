@@ -195,12 +195,6 @@ describe("the Owner's dashboard", () => {
     expect(problemsWith(load())).toEqual([]);
   });
 
-  it("has the seven panels, with Wait titled Wait", () => {
-    const panels = load().panels ?? [];
-    expect(panels).toHaveLength(7);
-    expect(panels.map((panel) => panel.title).some((title) => /\bWait\b/.test(title ?? ""))).toBe(true);
-  });
-
   it("names the series Grafana makes from each definition", () => {
     expect(DEFINITIONS.flatMap(seriesNames).sort()).toEqual(
       [

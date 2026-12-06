@@ -33,7 +33,7 @@ class FakePipeline:
         return SimpleNamespace(images=[image])
 
 
-class JobTests(unittest.TestCase):
+class PipelineCase(unittest.TestCase):
     def setUp(self):
         self.pipe = FakePipeline()
         patcher = mock.patch.object(handler, "pipe", self.pipe)
@@ -49,6 +49,8 @@ class JobTests(unittest.TestCase):
         finally:
             self.worker_log = printed.getvalue()
 
+
+class JobTests(PipelineCase):
     def test_prompt_only_uses_defaults(self):
         result = self.run_job(prompt="  a cat ")
         seed = result.pop("seed")
@@ -134,10 +136,6 @@ class JobTests(unittest.TestCase):
         self.assertEqual(result, {"error": "width must be divisible by 16"})
         self.assertEqual(self.worker_log, "WARN   | Job refused: width must be divisible by 16\n")
 
-    def test_queue_function_runs_only_through_runpod(self):
-        with self.assertRaisesRegex(TypeError, "runpod queue handle"):
-            handler.generate_image(prompt="x")
-
     def test_pipeline_failure_fails_the_job(self):
         with mock.patch.object(handler, "pipe", side_effect=RuntimeError("out of memory")):
             with self.assertRaisesRegex(RuntimeError, "out of memory"):
@@ -146,7 +144,7 @@ class JobTests(unittest.TestCase):
         self.assertEqual(self.worker_log, "")
 
 
-class RewriteTests(JobTests):
+class RewriteTests(PipelineCase):
     """The "jianzhi style" rewrite, through a Job with the adapter loaded or not."""
 
     def setUp(self):

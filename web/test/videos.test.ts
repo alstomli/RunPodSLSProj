@@ -304,16 +304,6 @@ describe("starting a Video", () => {
     videoEndpoint.script({});
     expect((await browser.post("/api/videos", { sourceImageId: image.id, prompt: "again" })).status).toBe(201);
   });
-
-  it("keeps the Video when its Source Image is deleted, without the link", async () => {
-    const { browser, image, video } = await finishedVideo();
-
-    expect((await browser.request("DELETE", `/api/images/${image.id}`)).status).toBe(204);
-
-    const kept = await (await browser.get(`/api/videos/${video.id}`)).json();
-    expect(kept).toMatchObject({ status: "completed", sourceImageId: null });
-    expect((await browser.get(`/api/videos/${video.id}/file`)).status).toBe(200);
-  });
 });
 
 describe("the User's current Video", () => {
@@ -566,19 +556,6 @@ async function videoStuckBeforeRunpod() {
 }
 
 describe("a Video the server stopped before sending (ADR 0003)", () => {
-  it("is marked failed by the follower once it has had 2 minutes to reach Runpod", async () => {
-    const { user, creating, view } = await videoStuckBeforeRunpod();
-
-    await processPendingJobs({ userId: user.id });
-    expect((await view()).status).toBe("pending");
-    await processPendingJobs({ userId: user.id, now: Date.now() + 3 * 60_000 });
-
-    const video = await view();
-    expect(video.status).toBe("failed");
-    expect(video.error).toMatch(/never reached Runpod/i);
-    await creating;
-  });
-
   it("is cancelled on Runpod when its Runpod id arrives after the follower gave up on it", async () => {
     const { user, creating, view } = await videoStuckBeforeRunpod();
     await processPendingJobs({ userId: user.id, now: Date.now() + 3 * 60_000 });

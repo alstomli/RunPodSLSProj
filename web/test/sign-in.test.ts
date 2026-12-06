@@ -12,16 +12,12 @@ describe("a visitor who isn't signed in", () => {
     expect(redirectPath(response)).toBe("/sign-in");
   });
 
-  it("can open the sign-in page", async () => {
+  it("can open the sign-in page, which links to sign-up", async () => {
     const response = await new Browser().get("/sign-in");
 
     expect(response.status).toBe(200);
-    expect(await response.text()).toContain("Sign in");
-  });
-
-  it("finds a link to sign-up on the sign-in page", async () => {
-    const page = await (await new Browser().get("/sign-in")).text();
-
+    const page = await response.text();
+    expect(page).toContain("Sign in");
     expect(page).toMatch(/<a [^>]*href="\/sign-up"[^>]*>Create an account<\/a>/);
   });
 

@@ -33,17 +33,16 @@ describe("creating a Job with settings", () => {
     expect(sentToRunpod()).toEqual([settings]);
   });
 
-  it.each(SIZE_PRESETS.map((preset) => [preset.name, preset] as const))(
-    "accepts the %s size preset and sends its size unchanged",
-    async (_, preset) => {
+  it("accepts every size preset and sends its size unchanged", async () => {
+    for (const preset of SIZE_PRESETS) {
       runpod.script({});
 
       const response = await browser.post("/api/jobs", { prompt: "a lighthouse", width: preset.width, height: preset.height });
 
-      expect(response.status).toBe(201);
-      expect(sentToRunpod()).toEqual([expect.objectContaining({ width: preset.width, height: preset.height })]);
-    },
-  );
+      expect(response.status, preset.name).toBe(201);
+      expect(sentToRunpod(), preset.name).toEqual([expect.objectContaining({ width: preset.width, height: preset.height })]);
+    }
+  });
 
   it("accepts the smallest and largest values the Worker allows", async () => {
     runpod.script({});

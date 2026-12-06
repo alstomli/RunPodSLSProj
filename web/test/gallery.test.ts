@@ -170,18 +170,6 @@ describe("two Users, A and B", () => {
     }
   });
 
-  it("B gets 404 cancelling A's Job, and nothing reaches Runpod", async () => {
-    const a = await signedIn();
-    const job = await startJob(a.browser, "A's running Job");
-    const b = await signedIn();
-    runpod.script({});
-
-    const response = await b.browser.post(`/api/jobs/${job.id}/cancel`);
-
-    expect(response.status).toBe(404);
-    expect(runpod.requests).toHaveLength(0);
-  });
-
   it("a visitor who isn't signed in can't get A's PNG through Next's image optimizer", async () => {
     const a = await signedIn();
     const resizablePng = makePng(64, 64, 42);

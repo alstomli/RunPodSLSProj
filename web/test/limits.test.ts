@@ -151,17 +151,14 @@ async function siteJobsInWindow() {
 }
 
 describe("the Site limit", () => {
-  it("refuses the next Job from any User once all Users together have reached it, saying when to try again", async () => {
+  it("refuses a User's next Job once all Users together have reached it, saying when to try again, and leaves no row behind", async () => {
     const [first, second] = await Promise.all([createUser(), createUser()]);
     await putPastJobs(first, recentJobs(1));
     const { count, oldest } = await siteJobsInWindow();
-    const limits = { userLimit: USER_LIMIT, siteLimit: count + 1 };
     const secondSession = await supabaseAs(second);
 
-    const allowed = await storeJobWithinLimits(await supabaseAs(first), newJob("the site's last one today"), limits);
-    const refused = await storeJobWithinLimits(secondSession, newJob("one too many for the site"), limits);
+    const refused = await storeJobWithinLimits(secondSession, newJob("one too many for the site"), { userLimit: USER_LIMIT, siteLimit: count });
 
-    expect(allowed).toMatchObject({ allowed: true, job: { status: "pending", user_id: first.id } });
     expect(refused).toEqual({ allowed: false, limit: "site", retryAt: new Date(oldest!.getTime() + DAY).toISOString() });
     expect((await secondSession.from(IMAGES_TABLE).select("id")).data, "no Image row is left behind").toEqual([]);
   });

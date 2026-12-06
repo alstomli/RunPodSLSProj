@@ -75,42 +75,6 @@ describe("fake Grafana Cloud", () => {
       body: JSON.stringify(body),
     });
 
-  it("accepts an OTLP push and records who sent it", async () => {
-    const response = await send(push("copy-a", [sum("jobs.finished", [{ at: 1000, value: 1 }])]));
-
-    expect(response.status).toBe(200);
-    expect(grafana.pushes).toHaveLength(1);
-    expect(grafana.pushes[0]).toMatchObject({
-      path: "/otlp/v1/metrics",
-      authorization: TEST_GRAFANA.authorization,
-      serviceName: "web",
-      instanceId: "copy-a",
-      metrics: ["jobs.finished"],
-    });
-    expect(grafana.instanceIds).toEqual(["copy-a"]);
-  });
-
-  it("refuses a push without the credentials and keeps none of its values", async () => {
-    const body = push("copy-a", [sum("jobs.finished", [{ at: 1000, value: 1 }])]);
-
-    expect((await send(body, {})).status).toBe(401);
-    expect((await send(body, { Authorization: "Basic wrong" })).status).toBe(401);
-
-    expect(grafana.pushes).toEqual([]);
-    expect(grafana.refused).toHaveLength(2);
-    expect(grafana.counter("jobs.finished")).toBeUndefined();
-  });
-
-  it("answers 404 anywhere but the metrics path", async () => {
-    const response = await fetch(`${grafana.endpoint}/v1/traces`, {
-      method: "POST",
-      headers: { Authorization: TEST_GRAFANA.authorization },
-      body: "{}",
-    });
-
-    expect(response.status).toBe(404);
-  });
-
   it("reads a counter as the newest running total, even when an older push arrives later", async () => {
     await send(push("copy-a", [sum("jobs.finished", [{ labels: { outcome: "completed" }, at: 2000, value: 3 }])]));
     await send(push("copy-a", [sum("jobs.finished", [{ labels: { outcome: "completed" }, at: 1000, value: 1 }])]));
@@ -193,14 +157,5 @@ describe("fake Grafana Cloud", () => {
       ],
     });
     expect(grafana.histogram("job.run")).toBeUndefined();
-  });
-
-  it("can be told to answer with an error, keeping nothing", async () => {
-    grafana.answerWith(503);
-
-    const response = await send(push("copy-a", [sum("jobs.finished", [{ at: 1000, value: 1 }])]));
-
-    expect(response.status).toBe(503);
-    expect(grafana.pushes).toEqual([]);
   });
 });

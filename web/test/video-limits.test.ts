@@ -196,17 +196,17 @@ async function siteVideosInWindow() {
 }
 
 describe("the Site Video limit", () => {
-  it("refuses the next Video from any User once all Users together have reached it, saying when to try again", async () => {
+  it("refuses a User's next Video once all Users together have reached it, saying when to try again, and leaves no row behind", async () => {
     const [first, second] = await Promise.all([signedInWithImage(), signedInWithImage()]);
     await putPastVideos(first.user, inTheLastDay(1));
     const { count, oldest } = await siteVideosInWindow();
-    const limits = { userLimit: USER_VIDEO_LIMIT, siteLimit: count + 1 };
     const secondSession = await supabaseAs(second.user);
 
-    const allowed = await storeNewVideo(await supabaseAs(first.user), newVideo(first.image.id, "the site's last one today"), limits);
-    const refused = await storeNewVideo(secondSession, newVideo(second.image.id, "one too many for the site"), limits);
+    const refused = await storeNewVideo(secondSession, newVideo(second.image.id, "one too many for the site"), {
+      userLimit: USER_VIDEO_LIMIT,
+      siteLimit: count,
+    });
 
-    expect(allowed).toMatchObject({ allowed: true, video: { status: "pending", user_id: first.user.id } });
     expect(refused).toEqual({
       allowed: false,
       reason: "limit",

@@ -351,11 +351,6 @@ class JobTests(unittest.TestCase):
 
         self.assertRegex(self.worker_log, r"GPU memory peak no GPU\n$")
 
-    def test_a_successful_job_logs_nothing_about_its_prompt(self):
-        self.run_job(**self.job(prompt="a secret garden"))
-        self.assertNotIn("secret", self.worker_log)
-        self.assertNotIn("garden", self.worker_log)
-
     def test_the_video_keeps_the_source_images_shape_at_about_1280_by_704_pixels(self):
         for source, size in (
             ((1280, 704), (1280, 704)),

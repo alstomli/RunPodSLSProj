@@ -2,7 +2,7 @@ import http from "node:http";
 
 export const TEST_HF_TOKEN = "hf_test-adapter-read-token";
 
-export type HuggingFaceRequest = { host: "hub" | "cdn"; path: string; authorization: string | undefined };
+type HuggingFaceRequest = { host: "hub" | "cdn"; path: string; authorization: string | undefined };
 
 type Script = {
   repo: string;

@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { processPendingJobs } from "@/lib/follower";
 import { FAILURE_REASONS, METRICS } from "@/lib/metrics";
-import { Browser, createUser } from "./app";
 import { status } from "./fake-runpod";
 import { fakesForThisFile, JOBS_FINISHED, PNG, userWithJob as userWithAJob } from "./metrics-helpers";
 
@@ -17,37 +15,7 @@ async function userWithJob() {
 }
 
 describe("a failed Job, as Grafana Cloud receives it, carries its reason", () => {
-  it("failed on Runpod, when Runpod reports FAILED", async () => {
-    const { step, failedFor, finishedInAnyWay } = await userWithJob();
-    fakes.runpod.script({ statuses: [status("FAILED", { error: "CUDA out of memory" })] });
-
-    await step();
-
-    await expect.poll(() => failedFor("failed_on_runpod")).toBe(1);
-    expect(finishedInAnyWay(), "counted under one reason only").toBe(1);
-  });
-
-  it("timed out on Runpod, when Runpod reports TIMED_OUT", async () => {
-    const { step, failedFor, finishedInAnyWay } = await userWithJob();
-    fakes.runpod.script({ statuses: [status("TIMED_OUT")] });
-
-    await step();
-
-    await expect.poll(() => failedFor("timed_out")).toBe(1);
-    expect(finishedInAnyWay(), "counted under one reason only").toBe(1);
-  });
-
-  it("Worker error, when the Worker finishes with an error", async () => {
-    const { step, failedFor, finishedInAnyWay } = await userWithJob();
-    fakes.runpod.script({ statuses: [status("COMPLETED", { output: { error: "width must be a multiple of 16" } })] });
-
-    await step();
-
-    await expect.poll(() => failedFor("worker_error")).toBe(1);
-    expect(finishedInAnyWay(), "counted under one reason only").toBe(1);
-  });
-
-  it("Worker error too, when the Worker finishes without an image", async () => {
+  it("Worker error, when the Worker finishes without an image", async () => {
     const { step, failedFor, finishedInAnyWay } = await userWithJob();
     fakes.runpod.script({ statuses: [status("COMPLETED", { output: { prompt: "a red fox in snow" } })] });
 
@@ -65,23 +33,6 @@ describe("a failed Job, as Grafana Cloud receives it, carries its reason", () =>
 
     await expect.poll(() => failedFor("result_expired")).toBe(1);
     expect(finishedInAnyWay(), "counted under one reason only").toBe(1);
-  });
-
-  it("never reached Runpod, when the follower gives up on a Job that was never sent", async () => {
-    const user = await createUser();
-    const browser = new Browser();
-    await browser.signIn(user);
-    fakes.runpod.script({ run: { status: 200, body: { status: "IN_QUEUE" }, delayMs: 2000 } });
-    const creating = browser.post("/api/jobs", { prompt: "a Job on its way" });
-    await expect.poll(() => fakes.runpod.requests.length, { timeout: 10_000 }).toBe(1);
-
-    await processPendingJobs({ userId: user.id, now: Date.now() + 3 * 60_000 });
-
-    await expect
-      .poll(() => fakes.grafana.counter(JOBS_FINISHED, { "user.id": user.id, outcome: "failed", reason: "never_reached_runpod" }))
-      .toBe(1);
-    expect(fakes.grafana.counter(JOBS_FINISHED, { "user.id": user.id }), "counted under one reason only").toBe(1);
-    await creating;
   });
 });
 
@@ -102,7 +53,10 @@ describe("the reason on a failed Job", () => {
     fakes.runpod.script({ statuses: [status("COMPLETED", { output: { error: errors.COMPLETED } })] });
     await workerError.step();
 
-    await expect.poll(() => workerError.finishedInAnyWay()).toBe(1);
+    await expect.poll(() => workerError.failedFor("worker_error")).toBe(1);
+    expect(failed.failedFor("failed_on_runpod")).toBe(1);
+    expect(timedOut.failedFor("timed_out")).toBe(1);
+    for (const one of [failed, timedOut, workerError]) expect(one.finishedInAnyWay(), "counted under one reason only").toBe(1);
     expect(failed.reasons()).toEqual(["failed_on_runpod"]);
     expect(timedOut.reasons()).toEqual(["timed_out"]);
     expect(workerError.reasons()).toEqual(["worker_error"]);

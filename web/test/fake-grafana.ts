@@ -3,11 +3,11 @@ import { field } from "../lib/utils/unknown";
 
 export const TEST_GRAFANA = { authorization: "Basic dGVzdC1pbnN0YW5jZTp0ZXN0LXRva2Vu", pushPath: "/otlp/v1/metrics" };
 
-export type Labels = Record<string, string>;
+type Labels = Record<string, string>;
 
 export type Histogram = { count: number; sum: number; buckets: { upTo: number; count: number }[] };
 
-export type RecordedPush = {
+type RecordedPush = {
   path: string;
   authorization: string | undefined;
   contentType: string | undefined;
