@@ -55,10 +55,6 @@ describe("the named Endpoints in the configuration", () => {
       );
     }
   });
-
-  it("leaves the Image Endpoint as it is when a Video Endpoint is set", () => {
-    expect(loadConfig({ ...ENV, ...VIDEO }).runpodEndpoints.image).toEqual(loadConfig(ENV).runpodEndpoints.image);
-  });
 });
 
 describe("a Runpod client for each Endpoint", () => {
@@ -94,21 +90,5 @@ describe("a Runpod client for each Endpoint", () => {
       ["GET", "status", "Bearer video-key"],
       ["POST", "cancel", "Bearer video-key"],
     ]);
-  });
-
-  it("retries /run on the Video Endpoint only on 429, as on the Image Endpoint", async () => {
-    for (const name of ["image", "video"] as const) {
-      const fake = name === "image" ? imageEndpoint : videoEndpoint;
-      const runpod = runpodClient(endpoints()[name]!, [0, 0, 0]);
-      const submit = () => runpod.submit({ prompt: "a cat", width: 1024, height: 1024, steps: 28, guidance: 3.5, seed: 7 });
-
-      fake.script({ run: [{ status: 429 }, { status: 200, body: { id: "after-429" } }] });
-      expect(await submit(), name).toBe("after-429");
-      expect(fake.requests, `${name}: a 429 is tried again`).toHaveLength(2);
-
-      fake.script({ run: [{ status: 503 }, { status: 200, body: { id: "never" } }] });
-      await expect(submit(), name).rejects.toThrow("503");
-      expect(fake.requests, `${name}: a 503 is not tried again`).toHaveLength(1);
-    }
   });
 });

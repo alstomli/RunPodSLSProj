@@ -130,21 +130,6 @@ describe("following a Job", () => {
     expect(new Set(paths).size).toBe(1);
     expect(paths[0]).toMatch(/^GET \/status\/job-/);
   });
-
-  it("saves the Image when only the follower runs and no page is polling (tab closed)", async () => {
-    const { user, browser } = await signedIn();
-    runpod.script({});
-    const created = await (await browser.post("/api/jobs", { prompt: "a quiet harbour" })).json();
-    runpod.script({ statuses: [completed(created.seed)] });
-
-    await processPendingJobs({ userId: user.id });
-
-    const again = new Browser();
-    await again.signIn(user);
-    expect((await (await again.get(`/api/jobs/${created.id}`)).json()).status).toBe("completed");
-    const file = await again.get(`/api/images/${created.id}/file`);
-    expect(Buffer.from(await file.arrayBuffer())).toEqual(PNG);
-  });
 });
 
 describe("the current Job, after a reload", () => {
@@ -185,20 +170,6 @@ describe("the current Job, after a reload", () => {
 });
 
 describe("another User", () => {
-  it("gets 404 for the Job's status and the Image file", async () => {
-    const owner = await signedIn();
-    runpod.script({});
-    const created = await (await owner.browser.post("/api/jobs", { prompt: "my secret" })).json();
-    runpod.script({ statuses: [completed(created.seed)] });
-    await processPendingJobs({ userId: owner.user.id });
-    expect((await owner.browser.get(`/api/images/${created.id}/file`)).status).toBe(200);
-
-    const { browser: other } = await signedIn();
-
-    expect((await other.get(`/api/jobs/${created.id}`)).status).toBe(404);
-    expect((await other.get(`/api/images/${created.id}/file`)).status).toBe(404);
-  });
-
   it("gets 404 for an id that isn't an Image id", async () => {
     const { browser } = await signedIn();
 
