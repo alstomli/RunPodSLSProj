@@ -11,3 +11,5 @@ __pycache__/
 .pytest_cache/
 supabase/.temp/
 .claude/worktrees/
+/datasets/
+/RunPod Serverless Case Study Project Report.pdf
