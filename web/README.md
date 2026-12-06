@@ -429,7 +429,7 @@ follow GitHub issue #51 to check them against the real site.
    The first push goes out one interval (60 seconds) after the server starts. If the pod's logs say
    `Metrics: a push to Grafana Cloud failed`, check the endpoint and the token.
 10. **Import the dashboard**: in Grafana, *Dashboards → New → Import → Upload dashboard JSON file*, choose
-    `grafana/owner-dashboard.json` (at the repository root), and click *Import*. At the top of the dashboard, pick the stack's Prometheus data
+    `../grafana/owner-dashboard.json`, and click *Import*. At the top of the dashboard, pick the stack's Prometheus data
     source in the *Data source* list (named like `grafanacloud-<stack>-prom`). Make a Job on the site and wait a minute or two.
 
     Grafana Cloud converts the app's OpenTelemetry names into Prometheus names, and the queries use the names worked out

@@ -6,7 +6,6 @@ on:
     branches: [main]
     paths:
       - "web/**"
-      - "grafana/**"
       - ".github/workflows/web.yml"
 
 permissions:
