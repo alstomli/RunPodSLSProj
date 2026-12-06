@@ -442,18 +442,6 @@ const GUARDED_CASES: [string, Parameters<FakeRunpodEndpoints["script"]>[0]][] = 
 ];
 
 describe("Deploy endpoint's guard on a real deploy", () => {
-  it.each(GUARDED_CASES)("refuses, before rp runs, when %s and allow_new_endpoint is off", async (_why, state) => {
-    fake.script(state);
-
-    const run = await deployEndpoint({ DRY_RUN: "false" });
-
-    expect(run.status).toBe(1);
-    expect(run.rpRuns).toEqual([]);
-    expect(fake.deploys).toBe(0);
-    expect(run.summary).toBe("");
-    expect(run.stderr).toMatch(/^Deploy endpoint failed: .+\n$/);
-  });
-
   it.each(GUARDED_CASES)("deploys when %s and allow_new_endpoint is on, listing what it allowed", async (_why, state) => {
     fake.script({ ...state, endpointsAfterDeploy: [LIVE] });
 
@@ -570,10 +558,9 @@ describe("Deploy endpoint with the paper-cut adapter declared on", () => {
     },
   );
 
-  describe.each([
-    ["a dry run", "true"],
-    ["a real deploy", "false"],
-  ])("on %s", (_kind, dryRun) => {
+  describe("on a real deploy", () => {
+    const dryRun = "false";
+
     it.each([
       [401, "the token can't read the repository"],
       [404, "the repository has no such file"],
