@@ -8,6 +8,7 @@ import math
 import os
 import secrets
 import tempfile
+import time
 import traceback
 import urllib.error
 import urllib.parse
@@ -120,6 +121,21 @@ def encode_mp4(frames, fps):
                 container.mux(packet)
         with open(path, "rb") as file:
             return file.read()
+
+
+def reset_gpu_memory_peak():
+    import torch
+
+    if torch.cuda.is_available():
+        torch.cuda.reset_peak_memory_stats()
+
+
+def gpu_memory_peak():
+    import torch
+
+    if not torch.cuda.is_available():
+        return "no GPU"
+    return f"{torch.cuda.max_memory_allocated() / 1e9:.1f} GB"
 
 
 class JobFailed(Exception):
@@ -242,7 +258,7 @@ def make_video(settings, width, height):
     ],
     workers=(0, 1),
     idle_timeout=60,
-    execution_timeout_ms=600_000,
+    execution_timeout_ms=900_000,
     container_disk_gb=20,
     flashboot=True,
     min_cuda_version="12.8",
@@ -260,11 +276,15 @@ def generate_video(**job_input):
         return {"error": str(error)}
     width, height = video_size(*settings["image"].size)
     try:
+        reset_gpu_memory_peak()
+        started = time.monotonic()
         video = make_video(settings, width, height)
+        seconds = time.monotonic() - started
         upload(settings["upload_url"], video)
     except JobFailed as error:
         log.error(f"Job failed: {error}")
         return {"error": str(error)}
+    log.info(f"Video made in {seconds:.1f} s, GPU memory peak {gpu_memory_peak()}")
     return {
         "width": width, "height": height, "frames": FRAMES, "fps": FPS,
         "seed": settings["seed"], "prompt": settings["prompt"], "size_bytes": len(video),

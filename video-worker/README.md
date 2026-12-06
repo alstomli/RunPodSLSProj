@@ -143,7 +143,10 @@ The Endpoint's Logs tab has it too:
   Endpoint writes the same levelled JSON lines as the runtime.
 - A Job whose Video couldn't be made or uploaded logs `Job failed: <reason>` at level `ERROR`.
   When making it failed, the traceback follows on the Worker's standard error.
-- A Job still running after 10 minutes is stopped by Runpod.
+- A finished Job logs `Video made in <seconds> s, GPU memory peak <GB>` at level `INFO`. A peak
+  well above the model's own size (the `Model loaded: … GB on GPU` line at Worker start) shows the
+  Video was made on the GPU. The console's GPU panel reads 0 on a MIG slice, so don't go by it.
+- A Job still running after 15 minutes is stopped by Runpod.
 - The model failing to load at Worker start prints a traceback, and the Worker stops before
   taking a Job; Runpod starts another. A missing model names `model=` and the `hf_token` secret.
 
