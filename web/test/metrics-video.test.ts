@@ -15,6 +15,8 @@ import {
   PNG,
   RUN_TIME,
   RUNPOD_CALLS_FAILED,
+  SITE_JOBS_COUNTED,
+  SITE_LIMIT,
   SITE_VIDEO_LIMIT,
   SITE_VIDEOS_COUNTED,
   WAIT,
@@ -164,26 +166,49 @@ describe("Video Jobs refused, as Grafana Cloud receives them", () => {
   });
 });
 
-describe("Site Video limit usage, as Grafana Cloud receives it", () => {
-  it("reports the configured Site Video limit", async () => {
+describe("Site limit usage, as Grafana Cloud receives it", () => {
+  async function pushedAfter(metric: string, time: number) {
+    await expect
+      .poll(() => fakes.grafana.reportedAt(metric), { message: `${metric} pushed again after the Job was stored` })
+      .toBeGreaterThan(time);
+  }
+
+  it("reports the configured Site limit and Site Video limit", async () => {
+    await expect.poll(() => fakes.grafana.gauge(SITE_LIMIT)).toBe(LOCAL_SITE_LIMIT);
     await expect.poll(() => fakes.grafana.gauge(SITE_VIDEO_LIMIT)).toBe(LOCAL_SITE_LIMIT);
   });
 
-  it("creating a Video raises the Video Jobs counted against the Site Video limit", async () => {
+  it("pushes the Jobs counted against the Site limit again once a Job is created, counting at least that one", async () => {
+    const user = await createUser();
+    const browser = new Browser();
+    await browser.signIn(user);
+    fakes.runpod.script({});
+
+    const response = await browser.post("/api/jobs", { prompt: "one more Job for the site" });
+
+    expect(response.status).toBe(201);
+    await pushedAfter(SITE_JOBS_COUNTED, Date.now());
+    const counted = fakes.grafana.gauge(SITE_JOBS_COUNTED);
+    expect(Number.isInteger(counted), "a whole number").toBe(true);
+    expect(counted, "the Job just created is inside the 24-hour window").toBeGreaterThanOrEqual(1);
+  });
+
+  it("pushes the Video Jobs counted against the Site Video limit again once a Video is created, counting at least that one", async () => {
     const { makeVideo } = await userWithImage();
-    await expect.poll(() => fakes.grafana.gauge(SITE_VIDEOS_COUNTED)).toBeGreaterThanOrEqual(0);
-    const before = fakes.grafana.gauge(SITE_VIDEOS_COUNTED) ?? NaN;
     videoEndpoint.script({});
 
     expect((await makeVideo("one more Video for the site")).status).toBe(201);
 
-    await expect
-      .poll(() => fakes.grafana.gauge(SITE_VIDEOS_COUNTED), { message: "the local stack is shared, so other runs may raise it further" })
-      .toBeGreaterThanOrEqual(before + 1);
+    await pushedAfter(SITE_VIDEOS_COUNTED, Date.now());
+    const counted = fakes.grafana.gauge(SITE_VIDEOS_COUNTED);
+    expect(Number.isInteger(counted), "a whole number").toBe(true);
+    expect(counted, "the Video just created is inside the 24-hour window").toBeGreaterThanOrEqual(1);
   });
 
-  it("carries no label on either value", async () => {
+  it("carries no label on any of the four values", async () => {
+    await expect.poll(() => fakes.grafana.labelNames(SITE_JOBS_COUNTED)).toEqual([]);
     await expect.poll(() => fakes.grafana.labelNames(SITE_VIDEOS_COUNTED)).toEqual([]);
+    expect(fakes.grafana.labelNames(SITE_LIMIT)).toEqual([]);
     expect(fakes.grafana.labelNames(SITE_VIDEO_LIMIT)).toEqual([]);
   });
 });
