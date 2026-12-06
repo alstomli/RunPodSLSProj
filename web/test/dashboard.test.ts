@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_PUSH_INTERVAL_MS } from "@/lib/config";
 import { METRICS, USER_ID_LABEL, type MetricDefinition as Definition } from "@/lib/metrics";
 
-const DASHBOARD_FILE = path.resolve(__dirname, "..", "grafana", "owner-dashboard.json");
+const DASHBOARD_FILE = path.resolve(__dirname, "..", "..", "grafana", "owner-dashboard.json");
 
 const MIN_SCHEMA_VERSION = 39;
 
