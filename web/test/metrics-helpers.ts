@@ -25,7 +25,7 @@ export function completed(seed: number, extra: Record<string, unknown> = {}): Re
   });
 }
 
-export class Fakes {
+class Fakes {
   runpod!: FakeRunpod;
   grafana!: FakeGrafana;
 }

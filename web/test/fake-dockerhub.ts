@@ -1,6 +1,6 @@
 import http from "node:http";
 
-export type DockerRequest = { method: string; path: string; authorization: string | undefined };
+type DockerRequest = { method: string; path: string; authorization: string | undefined };
 
 type RepositoryAndTag = `${string}:${string}`;
 

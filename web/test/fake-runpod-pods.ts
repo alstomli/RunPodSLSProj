@@ -2,8 +2,8 @@ import http from "node:http";
 
 export const TEST_POD = { apiKey: "test-deploy-key", id: "test-web-pod" };
 
-export const POD_CREATED_AT = "2026-11-28T10:00:00.000Z";
-export const OLD_CONTAINER_UPTIME_S = 3600;
+const POD_CREATED_AT = "2026-11-28T10:00:00.000Z";
+const OLD_CONTAINER_UPTIME_S = 3600;
 const PROXY_HAS_NOTHING_TO_REACH = 502;
 
 export type RecordedRequest = {
