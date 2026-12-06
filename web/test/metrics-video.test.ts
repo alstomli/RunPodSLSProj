@@ -124,13 +124,15 @@ describe("Video Jobs finished, as Grafana Cloud receives them", () => {
 
   it("a Video Job Runpod refuses counts a failed call to run with endpoint video and no finished Video", async () => {
     const { user, makeVideo } = await userWithImage();
-    const failedRuns = () => fakes.grafana.counter(RUNPOD_CALLS_FAILED, { endpoint: "video", call: "run", status: "400" }) ?? 0;
+    const failedRuns = (endpoint = "video") => fakes.grafana.counter(RUNPOD_CALLS_FAILED, { endpoint, call: "run", status: "400" }) ?? 0;
     const before = failedRuns();
+    const imageBefore = failedRuns("image");
     videoEndpoint.script({ run: { status: 400, body: { error: "bad input" } } });
 
     expect((await makeVideo()).status).toBe(502);
 
-    await expect.poll(failedRuns).toBe(before + 1);
+    await expect.poll(() => failedRuns()).toBe(before + 1);
+    expect(failedRuns("image"), "apart from the Image Endpoint's").toBe(imageBefore);
     expect(fakes.grafana.counter(JOBS_FINISHED, { "user.id": user.id, endpoint: "video" })).toBeUndefined();
   });
 });
