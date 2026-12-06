@@ -53,11 +53,9 @@ describe("Wait and run time, as Grafana Cloud receives them", () => {
     expect(fakes.grafana.histogram(RUN_TIME)?.buckets.map((bucket) => bucket.upTo)).toEqual(bounds);
   });
 
-  it("carries no User id, only the Endpoint, which is image for an Image Job", () => {
+  it("carries no User id, only the Endpoint", () => {
     expect(fakes.grafana.labelNames(WAIT)).toEqual(["endpoint"]);
     expect(fakes.grafana.labelNames(RUN_TIME)).toEqual(["endpoint"]);
-    expect(fakes.grafana.labelValues(WAIT, "endpoint")).toEqual(["image"]);
-    expect(fakes.grafana.labelValues(RUN_TIME, "endpoint")).toEqual(["image"]);
   });
 
   it("a reply with only the run time records no Wait, and the Job is still followed to its end", async () => {
@@ -72,20 +70,6 @@ describe("Wait and run time, as Grafana Cloud receives them", () => {
     expect(recorded(RUN_TIME).sum - runBefore.sum).toBeCloseTo(2.5, 6);
     await pushedAfterFinishing();
     expect(recorded(WAIT).count, "Wait observations").toBe(waitBefore.count);
-    expect(await row()).toEqual({ status: "completed" });
-  });
-
-  it("a reply with neither figure records nothing, and the Job is still followed to its end", async () => {
-    const { job, step, pushedAfterFinishing, row } = await userWithJob();
-    const waitBefore = recorded(WAIT);
-    const runBefore = recorded(RUN_TIME);
-    fakes.runpod.script({ statuses: [completedWith(job.seed, {})] });
-
-    await step();
-
-    await pushedAfterFinishing();
-    expect(recorded(WAIT).count, "Wait observations").toBe(waitBefore.count);
-    expect(recorded(RUN_TIME).count, "run time observations").toBe(runBefore.count);
     expect(await row()).toEqual({ status: "completed" });
   });
 

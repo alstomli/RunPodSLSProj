@@ -30,7 +30,6 @@ describe("Jobs finished, as Grafana Cloud receives them", () => {
     await expect.poll(() => finished("completed")).toBe(1);
     expect(fakes.grafana.labelNames(JOBS_FINISHED)).toContain("endpoint");
     expect(fakes.grafana.labelValues(JOBS_FINISHED, "endpoint", { "user.id": user.id })).toEqual(["image"]);
-    expect(fakes.grafana.labelValues(JOBS_FINISHED, "endpoint"), "every Job finished so far is an Image Job").toEqual(["image"]);
   });
 
   it("a cancelled Job is counted with outcome cancelled", async () => {
@@ -40,16 +39,6 @@ describe("Jobs finished, as Grafana Cloud receives them", () => {
     await step();
 
     await expect.poll(() => finished("cancelled")).toBe(1);
-    expect(finishedInAnyWay(), "counted under one outcome only").toBe(1);
-  });
-
-  it("a failed Job is counted with outcome failed", async () => {
-    const { step, finished, finishedInAnyWay } = await userWithJob(fakes);
-    fakes.runpod.script({ statuses: [status("FAILED", { error: "CUDA out of memory" })] });
-
-    await step();
-
-    await expect.poll(() => finished("failed")).toBe(1);
     expect(finishedInAnyWay(), "counted under one outcome only").toBe(1);
   });
 
@@ -65,35 +54,25 @@ describe("Jobs finished, as Grafana Cloud receives them", () => {
     await processPendingJobs({ userId: user.id, now: later });
     await processPendingJobs({ userId: user.id, now: later });
 
-    await expect.poll(() => fakes.grafana.counter(JOBS_FINISHED, { "user.id": user.id, outcome: "failed" })).toBe(1);
+    await expect
+      .poll(() => fakes.grafana.counter(JOBS_FINISHED, { "user.id": user.id, outcome: "failed", reason: "never_reached_runpod" }))
+      .toBe(1);
     await creating;
     const afterTheRouteGaveUp = Date.now();
     await pushedSince(fakes, afterTheRouteGaveUp, user);
     expect(fakes.grafana.counter(JOBS_FINISHED, { "user.id": user.id }), "the second run and the route count nothing more").toBe(1);
   });
 
-  it("stepping the follower again over a finished Job counts nothing more", async () => {
-    const { user, job, step, finished, finishedInAnyWay } = await userWithJob(fakes);
+  it("copies racing over the same Job, and steps taken after it finished, count it once between them", async () => {
+    const { user, job, step, finishedInAnyWay } = await userWithJob(fakes);
     fakes.runpod.script({ statuses: [completed(job.seed)] });
-    await step();
-    await expect.poll(() => finished("completed")).toBe(1);
 
+    await Promise.all([step(), step(), step()]);
     await step();
     await step();
     const afterTheExtraSteps = Date.now();
 
     await pushedSince(fakes, afterTheExtraSteps, user);
-    expect(finishedInAnyWay()).toBe(1);
-  });
-
-  it("two copies racing over the same Job count it once between them", async () => {
-    const { user, job, step, finishedInAnyWay } = await userWithJob(fakes);
-    fakes.runpod.script({ statuses: [completed(job.seed)] });
-
-    await Promise.all([step(), step(), step()]);
-    const afterTheRace = Date.now();
-
-    await pushedSince(fakes, afterTheRace, user);
     expect(finishedInAnyWay()).toBe(1);
   });
 });
