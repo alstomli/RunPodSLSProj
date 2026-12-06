@@ -332,6 +332,25 @@ class JobTests(unittest.TestCase):
         self.assertIn("Traceback", self.worker_errors)
         self.assertNotIn("secret", self.worker_errors)
 
+    def test_a_successful_job_logs_how_long_making_the_video_took_and_the_gpu_memory_peak(self):
+        with (
+            mock.patch("torch.cuda.is_available", return_value=True),
+            mock.patch("torch.cuda.reset_peak_memory_stats") as reset,
+            mock.patch("torch.cuda.max_memory_allocated", return_value=38_400_000_000),
+        ):
+            self.run_job(**self.job())
+
+        reset.assert_called_once()
+        self.assertRegex(
+            self.worker_log, r"^INFO   \| Video made in \d+\.\d s, GPU memory peak 38\.4 GB\n$"
+        )
+
+    def test_without_a_gpu_the_log_says_so(self):
+        with mock.patch("torch.cuda.is_available", return_value=False):
+            self.run_job(**self.job())
+
+        self.assertRegex(self.worker_log, r"GPU memory peak no GPU\n$")
+
     def test_a_successful_job_logs_nothing_about_its_prompt(self):
         self.run_job(**self.job(prompt="a secret garden"))
         self.assertNotIn("secret", self.worker_log)
@@ -437,8 +456,8 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual(self.spec.workers, (0, 1))
         self.assertEqual(self.spec.idle_timeout, 60)
 
-    def test_a_job_fails_after_about_10_minutes(self):
-        self.assertEqual(self.spec.execution_timeout_ms, 600_000)
+    def test_a_job_fails_after_about_15_minutes(self):
+        self.assertEqual(self.spec.execution_timeout_ms, 900_000)
 
     def test_workers_get_time_to_load_the_model_before_runpod_stops_them(self):
         init_timeout = self.spec.env["RUNPOD_INIT_TIMEOUT"]
