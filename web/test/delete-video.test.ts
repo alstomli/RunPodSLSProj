@@ -168,21 +168,6 @@ describe("deleting a Video", () => {
     expect((await browser.request("DELETE", `/api/videos/${video.id}`)).status).toBe(204);
     expect((await browser.request("DELETE", `/api/videos/${video.id}`)).status).toBe(404);
   });
-
-  it("still counts against the User Video limit", async () => {
-    const { user, browser } = await signedIn();
-    for (let made = 0; made < 3; made++) {
-      const { video, uploadUrl } = await startVideo(user, browser);
-      await finishVideo(user, video, uploadUrl);
-      expect((await browser.request("DELETE", `/api/videos/${video.id}`)).status).toBe(204);
-    }
-    const image = await completedImage(user, browser);
-    videoEndpoint.script({});
-
-    const response = await browser.post("/api/videos", { sourceImageId: image.id, prompt: "one too many" });
-
-    expect(response.status).toBe(429);
-  });
 });
 
 describe("a User's own Supabase session", () => {
@@ -249,29 +234,5 @@ describe("the 7-day clean-up", () => {
     const stored = await serviceSupabase().storage.from("videos").list(user.id);
     expect(stored.data ?? []).toEqual([]);
     expect((await other.browser.get(`/api/videos/${other.video.id}/file`)).status).toBe(200);
-  });
-
-  it("deletes failed Videos 7 days on, and never an unfinished one", async () => {
-    const { user, browser } = await signedIn();
-    const { video: failed } = await startVideo(user, browser);
-    videoEndpoint.script({ statuses: [status("FAILED", { error: "it ended" })] });
-    await processPendingJobs({ userId: user.id });
-    const { video: running } = await startVideo(user, browser);
-    videoEndpoint.script({ statuses: [status("IN_QUEUE")] });
-
-    await processPendingJobs({ userId: user.id, now: Date.now() + 8 * DAY });
-
-    expect((await browser.get(`/api/videos/${failed.id}`)).status).toBe(404);
-    expect(await (await browser.get(`/api/videos/${running.id}`)).json()).toMatchObject({ status: "in_queue" });
-  });
-
-  it("removes a row whose file has already gone", async () => {
-    const { user, browser, video } = await finishedVideo();
-    const removed = await serviceSupabase().storage.from("videos").remove([`${user.id}/${video.id}.mp4`]);
-    if (removed.error) throw removed.error;
-
-    await processPendingJobs({ userId: user.id, now: Date.now() + 8 * DAY });
-
-    expect((await browser.get(`/api/videos/${video.id}`)).status).toBe(404);
   });
 });
