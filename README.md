@@ -13,7 +13,7 @@ metrics on cost and wait time.
 ```
 Browser ──► Web app (Next.js server, on a Runpod pod)
               │  1. checks the User and Site limits
-              │  2. stores the Job and submits it to Runpod (ADR 0003)
+              │  2. stores the Job and submits it to Runpod
               ▼
             Runpod Serverless Endpoint ──► Worker (FLUX.1-dev on a GPU)
               │                              returns the PNG
