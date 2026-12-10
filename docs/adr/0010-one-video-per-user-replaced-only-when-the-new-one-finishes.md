@@ -10,7 +10,7 @@ A Video is several MB, and the free Supabase plan has 1 GB of file storage that 
 ## Consequences
 
 - A User has at most two Video rows (the finished one and one unfinished new one) and at most one Video file at rest. While the replacement is running there can briefly be two files.
-- The replacement follows ADR 0003: the new file is uploaded before the new row is marked completed, and the old Video is deleted file first, then row. Every step is conditional, so a follower running twice is harmless. The follower deletes replaced Videos on every pass, not only right after a Video completes, so one that stopped between the two steps finishes the job next time.
+- The replacement follows ADR 0003's order and conditional writes, for the new Video and for deleting the old one. The follower deletes replaced Videos on every pass, not only right after a Video completes, so one that stopped between the two steps finishes the job next time.
 - Deleting a Video row doesn't give its Job back: a record of each accepted Video Job, kept apart from the Video row as `accepted_jobs` is for Images, counts against the User Video limit and the Site Video limit.
 - The Video doesn't depend on its Source Image: deleting the Image clears the Video's link to it and keeps the Video. Videos still expire after 7 days, as Images do.
 - The UI shows one "Your Video" panel, not a second Gallery.

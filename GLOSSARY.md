@@ -37,11 +37,11 @@ The PNG a job produces from a prompt, together with the settings that made it.
 _Avoid_: Picture, photo
 
 **Video**:
-The short clip a Job makes from one of the User's Images and a prompt, together with the settings that made it. A User has at most one Video: a new one replaces the old only once it is finished.
+The short clip a Job makes from one of the User's Images and a prompt, together with the settings that made it. A User has at most one (ADR 0010).
 _Avoid_: Clip, animation, movie
 
 **Source Image**:
-The Image a Video was made from. The Video outlives it.
+The Image a Video was made from.
 _Avoid_: Input image, start frame
 
 **Owner**:
@@ -49,7 +49,7 @@ The person who runs the deployment and pays for it. The Owner is not a User, tho
 _Avoid_: Admin
 
 **User**:
-A person who has signed up and signs in to make Images and Videos. Each User sees only their own Gallery.
+A person who has signed up and signs in to make Images and Videos.
 _Avoid_: Account, member
 
 **Gallery**:

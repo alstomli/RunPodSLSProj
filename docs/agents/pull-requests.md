@@ -2,7 +2,7 @@
 
 Every PR is created with the `/mattpocock-skills:pr` skill: invoke it to write the body before running `gh pr create`, and again before editing a PR body. The body follows the skill's structure (Summary, Evidence, Merge Danger). The notes below say what this repo needs inside those sections: breaking changes go under **Merge Danger**, screenshots under **Evidence**.
 
-Merging to `main` publishes a new image under its commit SHA, and the Owner decides when the pod runs it by deploying that SHA (ADR-0005, ADR-0007), so the body is the last place a reviewer sees what the deploy will do to the running site.
+What a merge to `main` publishes, and how it reaches the pod, is ADR-0005 and ADR-0007; the body is the last place a reviewer sees what the deploy will do to the running site.
 
 ## Breaking changes
 
