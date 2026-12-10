@@ -12,9 +12,9 @@ Images come back from Runpod as base64 inside the Job result, but Runpod caps a 
 
 - The Source Image still travels as base64 in the Job input. It is small.
 - Adds one more use of the service key to ADR 0001's list: creating a Video's signed upload URL. Users get no insert rights on the `videos` bucket, so their own sessions can't put files there.
-- The follower marks a Video completed only after checking that its file exists in Storage, which keeps ADR 0003's order (the file is stored before the row is completed).
+- The follower marks a Video completed only after checking that its file exists in Storage, which keeps ADR 0003's order.
 - The `videos` bucket's file size limit (50 MB, `video/mp4` only) is the hard backstop, and the Worker encodes at about 15 Mbps, so a 5-second Video is about 10 MB. A failed or refused upload fails the Job with a clear message.
 - The upload URL expires about 2 hours after the Job is submitted. A Job whose Wait plus run time goes past that fails on upload, and the User can start it again.
-- A Worker can still upload through its URL after its Video's row is gone: a failed or cancelled Video the User has been shown, or one they deleted. Until the URL has expired (2 hours, plus 30 minutes' grace for an upload under way), the Job follower looks up the recent Video Jobs in the record of counted Video Jobs and deletes the file of each one whose Video row no longer exists. Such a file has no row to point to, so deleting it keeps ADR 0003's order, and the User holds at most one Video file at rest (ADR 0010).
+- A Worker can still upload through its URL after its Video's row is gone: a failed or cancelled Video the User has been shown, or one they deleted. Until the URL has expired (2 hours, plus 30 minutes' grace for an upload under way), the Job follower looks up the recent Video Jobs in the record of counted Video Jobs and deletes the file of each one whose Video row no longer exists. Such a file has no row to point to, so deleting it keeps ADR 0003's order and ADR 0010's one Video file per User.
 - The signed upload URL is visible in the Job input on Runpod's console, which only the Owner sees.
 - Because Videos are larger than Images, the owner-checked file route answers HTTP `Range` requests, so browsers can stream and seek. Safari won't play a Video without this.

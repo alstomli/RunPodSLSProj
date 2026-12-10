@@ -2,14 +2,13 @@
 
 Commands, scripts and configuration are in `web/README.md`, `web/package.json`, `database/README.md` and `database/supabase/config.jsonc`. This page holds only what those don't say.
 
-Next.js here is version 16, newer than your training data. Read `web/AGENTS.md`, then the relevant guide in `web/node_modules/next/dist/docs/`, before writing Next code.
+Read `web/AGENTS.md` before writing Next code.
 
 ## The local Supabase stack is shared
 
-One stack (project_id `runpodslsproj`, ports 5432x) serves every worktree and agent on this machine, and the human's own dev server. Supabase commands run from `web/` as `npm run supabase -- <command>`; `database/README.md` lists them.
+The stack `database/README.md` describes also serves the human's own dev server.
 
-- Leave it running. Apply new migrations with `npm run supabase -- migration up`.
-- `supabase db reset` deletes every User and Image and signs every browser out (they show `Invalid Refresh Token: Refresh Token Not Found` until the person signs in again). Reset only when nothing else uses the stack, and tell the human you did.
+- After `db reset`, browsers show `Invalid Refresh Token: Refresh Token Not Found` until the person signs in again. Reset only when nothing else uses the stack, and tell the human you did.
 - `MigrationMissingLocalError` on `migration up` means another worktree applied a migration your branch lacks. Report it and leave the migration history as it is.
 - Tests create their own Users with `example.test` emails, so rows from other runs are expected.
 
