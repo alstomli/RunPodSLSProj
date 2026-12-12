@@ -39,8 +39,9 @@ The Worker can attach a LoRA adapter, trained by the Owner on FLUX.1-dev with os
 that draws flat red traditional Chinese paper-cuts (jianzhi). The `IMAGE_ADAPTER` line near the
 top of `handler.py` switches it; to switch, edit that line and deploy.
 
-The adapter's file is not in git, because the repository is public and the adapter was trained on
-unlicensed scans: the Owner keeps it, and a copy is on the training network volume. A deploy with
+The adapter's file is not in git. It is published on Hugging Face at
+[zihanNo1/flux-1-dev-lora-jianzhi](https://huggingface.co/zihanNo1/flux-1-dev-lora-jianzhi), under
+the FLUX.1 [dev] Non-Commercial License, and a copy is on the training network volume. A deploy with
 the adapter on must have it at `worker/adapters/<ADAPTER_FILE>`, where git ignores it and the
 allow-list uploads it with the code. If it is missing or wrong, Workers stop at start; fix the file
 and deploy again, or deploy with `IMAGE_ADAPTER` set to `false`.
@@ -89,13 +90,13 @@ One-time setup:
   needs scopes that cover flash deploys: the GraphQL flash operations, templates, Endpoints and
   the upload URL. If a dry run or deploy fails on permissions, widen the key's scopes in the
   Runpod console.
-- The paper-cut adapter's file, which git doesn't hold, so the run fetches it from a private
-  Hugging Face model repository:
-  1. On Hugging Face, create a model repository and make it private. Upload the file to its
-     `main` branch at the top level, under its exact `ADAPTER_FILE` name, with the web page's
-     "Upload files" or `hf upload <owner>/<name> <path to the file> <ADAPTER_FILE>`.
+- The paper-cut adapter's file, which git doesn't hold, so the run fetches it from its Hugging
+  Face model repository:
+  1. The file must be on the repository's `main` branch at the top level, under its exact
+     `ADAPTER_FILE` name, uploaded with the web page's "Upload files" or
+     `hf upload <owner>/<name> <path to the file> <ADAPTER_FILE>`.
   2. Create a fine-grained Hugging Face access token with only "Read access to contents" of that
-     one repository. It needs nothing else.
+     one repository. The repository is public, but the run refuses to start without a token.
   3. Set the repository variable `HF_JIANZHI_ADAPTOR_ID` to the repository's id, `<owner>/<name>`,
      and the `production` environment's secret `HF_JIANZHI_LORA_TOKEN` to the token.
 
@@ -116,7 +117,7 @@ variable `RUNPOD_ENDPOINT_ID`:
    with that id. Any other Endpoint there would be deleted by the deploy.
 
 If the adapter is switched on, put its file at `adapters/<ADAPTER_FILE>` in this folder first:
-copy the Owner's copy there, or one downloaded from the private Hugging Face repository (download
+copy the Owner's copy there, or one downloaded from the Hugging Face repository (download
 it elsewhere and copy only the file, since everything in `adapters/` is uploaded). Check its
 SHA-256 (`sha256sum`, or `Get-FileHash` in PowerShell) is `ADAPTER_SHA256`. A deploy by hand needs
 neither the repository variable nor the token.
